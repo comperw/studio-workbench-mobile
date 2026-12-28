@@ -1,0 +1,200 @@
+/* 一人工作室工作台 · 手机独立版专属样式 */
+body.standalone [data-action="upload-asset"],
+body.standalone [data-action="reveal-asset-dir"] { display: none !important; }
+
+@media (max-width: 960px) {
+  body.standalone .topbar {
+    height: calc(52px + env(safe-area-inset-top));
+    padding-top: env(safe-area-inset-top);
+  }
+}
+
+/* 顶栏同步按钮 */
+.gh-sync-btn {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #FFFFFF;
+  display: grid;
+  place-items: center;
+  color: var(--text2);
+}
+.gh-sync-btn .ic { width: 16px; height: 16px; stroke-width: 1.8; }
+.gh-sync-btn .gh-dot {
+  position: absolute;
+  right: 3px;
+  top: 3px;
+  width: 7px;
+  height: 7px;
+  box-shadow: 0 0 0 2px #FFFFFF;
+}
+.gh-sync-btn.is-busy .gh-dot { animation: ghPulse 1s ease-in-out infinite; }
+@keyframes ghPulse { 50% { opacity: .35; transform: scale(.8); } }
+
+.gh-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: #94A3B8;
+}
+.gh-dot.green { background: #22C55E; }
+.gh-dot.amber { background: #F59E0B; }
+.gh-dot.blue { background: #0EA5E9; }
+.gh-dot.red { background: #EF4444; }
+.gh-dot.gray { background: #94A3B8; }
+
+/* 同步弹层 */
+#ghSyncSheetRoot .gh-sheet-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: flex;
+  align-items: flex-end;
+  background: rgba(15, 23, 42, .32);
+  animation: sheetFade .16s ease;
+}
+.gh-sheet {
+  width: 100%;
+  max-height: 82vh;
+  max-height: 82dvh;
+  overflow-y: auto;
+  padding: 6px 16px calc(20px + env(safe-area-inset-bottom));
+  border-radius: 22px 22px 0 0;
+  background: #FFFFFF;
+  box-shadow: 0 -12px 40px rgba(15, 23, 42, .18);
+  animation: sheetUp .22s cubic-bezier(.22, .9, .36, 1);
+}
+.gh-sheet .sheet-grab { margin: 2px auto 10px; }
+.gh-sheet .sheet-head { margin-bottom: 12px; }
+.gh-sheet .sheet-sub { text-align: right; padding-right: 2px; }
+
+.gh-sync-status {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 12px;
+  border: 1px solid #EEF0F4;
+  border-radius: 14px;
+  background: var(--bg);
+}
+.gh-sync-status .gh-dot { margin-top: 6px; }
+.gh-sync-status > div { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.gh-sync-status b { font-size: 14px; font-weight: 650; color: var(--text); }
+.gh-sync-status span { font-size: 12px; line-height: 1.55; color: var(--text2); word-break: break-word; }
+.gh-sync-status em { font-style: normal; font-size: 11px; color: var(--muted); }
+
+.gh-sync-actions { display: flex; gap: 8px; margin-top: 12px; }
+.gh-sync-actions .btn-primary,
+.gh-sync-actions .btn-outline { flex: 1; height: 42px; border-radius: 12px; font-size: 13px; justify-content: center; }
+.gh-sync-actions .btn-primary:disabled { opacity: .55; }
+.gh-sheet-note { margin: 10px 2px 0; font-size: 11.5px; line-height: 1.65; color: var(--muted); }
+
+/* 首次连接 / 重连界面 */
+#ghSetupRoot .gh-setup-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  overflow-y: auto;
+  padding: calc(22px + env(safe-area-inset-top)) 16px calc(26px + env(safe-area-inset-bottom));
+  background: linear-gradient(180deg, #F6F9FC 0%, #EDF3FA 100%);
+}
+.gh-setup-card {
+  max-width: 440px;
+  margin: 0 auto;
+  padding: 22px 18px 18px;
+  border: 1px solid #E5E9F0;
+  border-radius: 22px;
+  background: #FFFFFF;
+  box-shadow: 0 14px 38px rgba(15, 23, 42, .07);
+}
+.gh-setup-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }
+.gh-setup-brand .logo {
+  width: 38px;
+  height: 38px;
+  flex: none;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  color: #FFFFFF;
+  background: linear-gradient(180deg, #0EA5E9 0%, #0284C7 100%);
+  box-shadow: 0 4px 10px rgba(2, 132, 199, .24);
+}
+.gh-setup-brand .logo svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.gh-setup-brand > div:last-child { display: flex; flex-direction: column; gap: 1px; }
+.gh-setup-brand b { font-size: 15px; font-weight: 700; color: var(--text); letter-spacing: -.1px; }
+.gh-setup-brand span { font-size: 11px; color: var(--muted); }
+
+.gh-setup-card h2 { margin: 0 0 6px; font-size: 21px; line-height: 1.3; font-weight: 750; letter-spacing: -.35px; color: var(--text); }
+.gh-setup-lead { margin: 0 0 12px; font-size: 12.5px; line-height: 1.7; color: var(--text2); }
+.gh-setup-steps { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; }
+.gh-setup-steps span {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 7px;
+  background: var(--primary-soft, #E0F2FE);
+  color: var(--primary, #0284C7);
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.gh-field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 11px; min-width: 0; }
+.gh-field > span { font-size: 11.5px; font-weight: 600; color: var(--text2); line-height: 1.4; }
+.gh-field input {
+  width: 100%;
+  height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--border, #E6E8EE);
+  border-radius: 12px;
+  background: #FFFFFF;
+  color: var(--text, #0F172A);
+  font-size: 16px;
+  outline: none;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.gh-field input:focus { border-color: var(--primary, #0284C7); box-shadow: 0 0 0 3px rgba(2, 132, 199, .10); }
+.gh-field-row { display: grid; grid-template-columns: 1fr 1.35fr; gap: 8px; }
+.gh-setup-hint {
+  margin: 2px 0 12px;
+  padding: 9px 10px;
+  border-radius: 11px;
+  background: #F8FAFC;
+  border: 1px solid #EDF1F5;
+  font-size: 11px;
+  line-height: 1.65;
+  color: var(--text2, #475569);
+}
+.gh-setup-hint b { color: var(--text, #0F172A); font-weight: 600; }
+.gh-setup-hint a { display: inline-block; margin-top: 4px; color: var(--primary, #0284C7); font-weight: 600; text-decoration: none; }
+.gh-setup-error {
+  margin: 0 0 10px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: #FEF2F2;
+  border: 1px solid #FECACA;
+  color: #B91C1C;
+  font-size: 12px;
+  line-height: 1.55;
+  word-break: break-word;
+}
+.gh-setup-submit {
+  width: 100%;
+  height: 46px;
+  border-radius: 13px;
+  font-size: 14px;
+  font-weight: 650;
+  justify-content: center;
+}
+.gh-setup-submit:disabled { opacity: .65; }
+.gh-setup-foot { margin: 12px 2px 0; font-size: 10.5px; line-height: 1.65; color: var(--muted, #94A3B8); text-align: center; }
+
+/* 设置页里的独立版说明卡 */
+body.standalone .set-card .hint code { word-break: break-all; }

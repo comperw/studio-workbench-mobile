@@ -1,2 +1,24 @@
-# studio-workbench-mobile
-一人工作室工作台 · 手机独立版（仅前端页面，数据存私有仓库）
+# 一人工作室工作台 · 手机独立版
+
+一个纯网页 PWA，用来在手机上直接读写私有仓库 `comperw/WorkSpace` 里的 `workspace.json`。
+
+- 页面地址：`https://comperw.github.io/studio-workbench-mobile/`
+- 手机打开后点「添加到主屏幕」即可像 App 一样使用。
+- 首次打开需要粘贴一个 GitHub Fine-grained Token（只授权 `comperw/WorkSpace` 的 **Contents: Read and write**）。
+- Token 只保存在这台手机的浏览器本地；真实工作台数据在私有仓库 `comperw/WorkSpace`，**不在这个公开仓库里**。
+- 这个仓库只存放手机端页面代码（HTML / CSS / JS / 图标）。
+
+## 文件
+
+- `index.html`、`styles.css`、`standalone.css`：手机界面
+- `gh-adapter.js`：把页面请求转成 GitHub Contents API 读写，并在手机端做三方合并、离线缓存
+- `app.js`：沿用了电脑端工作台的前端逻辑，针对独立版做了少量文案和入口调整
+- `manifest.webmanifest`、`sw.js`：PWA 安装和离线外壳缓存
+- `icons/`：PWA 图标
+- `.github/workflows/deploy.yml`：推送后自动发布到 GitHub Pages
+
+## 说明
+
+- 草稿 / 文案 / 发布记录里的照片会压缩后存进 `workspace.json`，跟随数据一起同步。
+- 素材库的本地大文件、打开电脑本地文件、知夏和 AI 美化仍只在电脑端工作台使用。
+- 支持离线打开上次缓存的数据；恢复网络后自动补传。
