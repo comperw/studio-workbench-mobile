@@ -11,16 +11,18 @@ permissions:
 jobs:
   update:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
       - name: Download updated files
         run: |
           set -e
-          curl -fsSL "https://aka.doubaocdn.com/s/Vfcwz7Wwn9" -o app.js
-          curl -fsSL "https://aka.doubaocdn.com/s/jB6VUzuJtw" -o styles.css
-          curl -fsSL "https://aka.doubaocdn.com/s/lRfTXaBa1d" -o gh-adapter.js
-          curl -fsSL "https://aka.doubaocdn.com/s/7esrdtSkuu" -o sw.js
-          curl -fsSL "https://aka.doubaocdn.com/s/Cn7dTEKGQW" -o README.md
+          curl -fsSL --max-time 60 "https://envs.sh/2AUlg4XJ.js" -o app.js
+          curl -fsSL --max-time 60 "https://envs.sh/V0OoZPmq.css" -o styles.css
+          curl -fsSL --max-time 60 "https://envs.sh/wqVbapSW.js" -o gh-adapter.js
+          curl -fsSL --max-time 60 "https://envs.sh/M8cHSl2r.js" -o sw.js
+          curl -fsSL --max-time 60 "https://envs.sh/fzqyXZ9W.md" -o README.md
+          test -s app.js && test -s styles.css && test -s gh-adapter.js && test -s sw.js && test -s README.md
       - name: Commit updated files
         run: |
           git config user.name "github-actions[bot]"
