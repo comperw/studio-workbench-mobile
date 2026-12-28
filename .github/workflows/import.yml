@@ -1,4 +1,4 @@
-name: Import mobile workbench and deploy Pages
+name: Probe Pages API
 
 on:
   push:
@@ -16,61 +16,28 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  import-deploy:
+  probe:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+    timeout-minutes: 5
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Download site package
-        run: |
-          curl -fsSL "https://aka.doubaocdn.com/s/SVVtPvHQAD" -o /tmp/site.zip
-          rm -rf /tmp/site _site
-          mkdir -p /tmp/site
-          unzip -q /tmp/site.zip -d /tmp/site
-          src=/tmp/site/mobile-pwa
-          test -f "$src/index.html"
-          rm -rf "$src/.github"
-          cp -r "$src"/. .
-
-      - name: Commit site files to main
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "4189828+github-actions[bot]@users.noreply.github.com"
-          git add -A
-          if ! git diff --cached --quiet; then
-            git commit -m "feat: publish standalone mobile workbench site"
-            git push
-          fi
-
-      - name: Try enable Pages and save response
+      - name: Probe Pages API
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           {
             echo "--- POST create pages ---"
             gh api -X POST "repos/${GITHUB_REPOSITORY}/pages" -f build_type=workflow 2>&1 || true
+            echo "--- PUT pages ---"
+            gh api -X PUT "repos/${GITHUB_REPOSITORY}/pages" -f build_type=workflow 2>&1 || true
             echo "--- GET pages ---"
             gh api "repos/${GITHUB_REPOSITORY}/pages" 2>&1 || true
-          } > /tmp/pages-debug.txt
-          cat /tmp/pages-debug.txt
-          cp /tmp/pages-debug.txt pages-debug.txt
+          } > pages-debug.txt
+          cat pages-debug.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "4189828+github-actions[bot]@users.noreply.github.com"
           git add pages-debug.txt
           git commit -m "debug: pages api response" || true
           git push || true
-
-      - name: Setup Pages
-        uses: actions/configure-pages@v5
-        with:
-          enablement: true
-
-      - name: Upload artifact
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: pages-debug
-          path: /tmp/pages-debug.txt
-          if-no-files-found: ignore
