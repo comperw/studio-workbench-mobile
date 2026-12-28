@@ -56,16 +56,10 @@ jobs:
           cp -r "$src/index.html" "$src/styles.css" "$src/standalone.css" "$src/app.js" "$src/gh-adapter.js" "$src/manifest.webmanifest" "$src/sw.js" "$src/icons" _site/
           ls -la _site
 
-      - name: Enable GitHub Pages (workflow build type)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh api -X POST "repos/${GITHUB_REPOSITORY}/pages" -f build_type=workflow >/dev/null 2>&1 || true
-          gh api -X PUT "repos/${GITHUB_REPOSITORY}/pages" -f build_type=workflow >/dev/null 2>&1 || true
-          gh api "repos/${GITHUB_REPOSITORY}/pages" || true
-
       - name: Setup Pages
         uses: actions/configure-pages@v5
+        with:
+          enablement: true
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
