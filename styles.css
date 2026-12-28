@@ -1118,3 +1118,55 @@ button:disabled{opacity:.45;cursor:not-allowed;}
   #toastRoot{left:14px;right:14px;bottom:calc(74px + env(safe-area-inset-bottom));align-items:center;}
   .toast{max-width:100%;font-size:12.5px;text-align:center;border-radius:11px;}
 }
+/* ===== 草稿 / 文案：按项目归档与双向互转 ===== */
+.project-bar{display:flex;align-items:center;gap:5px;padding:8px 12px;margin-bottom:13px;overflow:hidden;}
+.pb-label{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--muted);flex:none;margin-right:3px;}
+.pb-label .ic{width:14px;height:14px;color:#94A3B8;}
+.pb-chip{height:27px;padding:0 9px;border-radius:8px;display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--text2);white-space:nowrap;flex:none;border:1px solid transparent;background:transparent;cursor:pointer;}
+.pb-chip:hover{background:#F8FAFC;}
+.pb-chip.on{background:var(--primary-soft);color:#0369A1;border-color:var(--primary-border);font-weight:600;}
+.pb-chip .ic{width:12px;height:12px;}
+.pb-chip em{font-style:normal;font-size:10px;font-weight:500;color:#94A3B8;line-height:1;}
+.pb-chip.on em{color:#0284C7;}
+.pdot{width:6px;height:6px;border-radius:50%;flex:none;background:#94A3B8;}
+.pb-note{margin-left:auto;padding-left:12px;font-size:10.5px;color:var(--muted);white-space:nowrap;flex:none;}
+@media (min-width:961px){.copy-layout{height:calc(100vh - 248px);}}
+.copy-item-meta{display:flex!important;align-items:center;gap:5px;white-space:nowrap;overflow:hidden;font-size:10.5px!important;}
+.copy-item-meta > span:last-child{overflow:hidden;text-overflow:ellipsis;min-width:0;}
+.proj-chip{display:inline-flex;align-items:center;gap:3px;height:17px;padding:0 5px;border-radius:5px;background:#F1F5F9;color:#526075;font-size:9.5px;font-weight:500;white-space:nowrap;flex:none;}
+.copy-item.active .proj-chip{background:#FFFFFF;border:1px solid #D7EFFC;}
+.proj-chip .pdot{width:5px;height:5px;}
+.proj-field{position:relative;display:inline-flex;align-items:center;gap:3px;height:28px;padding:0 5px 0 7px;border:1px solid var(--border);border-radius:8px;background:#FFFFFF;color:var(--text2);font-size:11.5px;flex:none;margin-left:2px;}
+.proj-field .ic{width:13px;height:13px;color:#94A3B8;}
+.proj-field select{appearance:none;-webkit-appearance:none;border:0;background:transparent;font:inherit;color:var(--text);padding:0 15px 0 0;outline:none;cursor:pointer;height:26px;line-height:26px;}
+.proj-field::after{content:"";position:absolute;right:8px;top:10px;width:5px;height:5px;border-right:1.5px solid #94A3B8;border-bottom:1.5px solid #94A3B8;transform:rotate(45deg);pointer-events:none;}
+.editor-meta{gap:8px!important;}
+.transfer-btn{height:30px!important;padding:0 11px!important;border-radius:9px!important;font-size:11.5px!important;font-weight:600!important;gap:5px!important;flex:none;box-shadow:none!important;}
+.transfer-btn .ic{width:13px!important;height:13px!important;}
+.transfer-out{height:30px;padding:0 10px;border-radius:9px;border:1px solid #BAE6FD;background:var(--primary-soft);color:#0369A1;font-size:11.5px;font-weight:600;display:inline-flex;align-items:center;gap:5px;flex:none;white-space:nowrap;}
+.transfer-out:hover{background:#E0F2FE;}
+.transfer-out .ic{width:13px;height:13px;}
+.editor-foot{gap:5px!important;}
+@media (max-width:1200px){
+  .pb-note{display:none;}
+  .project-bar{overflow-x:auto;scrollbar-width:none;}
+  .project-bar::-webkit-scrollbar{display:none;}
+}
+@media (max-width:960px){
+  .project-bar{gap:4px;padding:7px 9px;margin-bottom:10px;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;border-radius:14px;}
+  .project-bar::-webkit-scrollbar{display:none;}
+  .mobile-detail-view .project-bar{display:none;}
+  .pb-label,.pb-note{display:none;}
+  .pb-chip{height:30px;padding:0 10px;font-size:12px;gap:4px;border-radius:8px;}
+  .pb-chip em{font-size:10.5px;}
+  .copy-item-meta{font-size:11px!important;gap:5px;}
+  .proj-chip{font-size:10px;height:19px;padding:0 6px;}
+  .proj-field{height:34px;padding:0 6px 0 8px;margin-left:0;}
+  .proj-field .ic{width:14px;height:14px;}
+  .proj-field select{font-size:16px;height:32px;line-height:32px;padding:0 18px 0 0;}
+  .proj-field::after{top:12px;right:9px;}
+  .editor-foot{gap:6px!important;}
+  .editor-foot .transfer-btn,.editor-foot .transfer-out{order:-1;width:100%;height:36px!important;min-height:36px;justify-content:center;font-size:13px!important;border-radius:11px!important;margin-bottom:2px;}
+  .editor-foot .transfer-out{font-size:13px;height:36px;border-radius:11px;}
+  .editor-foot .transfer-btn .ic,.editor-foot .transfer-out .ic{width:15px;height:15px;}
+}

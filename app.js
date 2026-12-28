@@ -9,8 +9,8 @@
     today: { title: '今日', desc: () => `${todayShortLabel()} · 先做最重要的那一件` },
     calendar: { title: '日历', desc: '按天填写行程，今天要做的事都放在这里' },
     projects: { title: '项目', desc: '盯住每个项目的下一步' },
-    drafts: { title: '草稿箱', desc: '随手记下还没定稿的想法和片段，自动保存' },
-    copy: { title: '文案灵感', desc: '记下来，再让 AI 帮你整理成能用的文案' },
+    drafts: { title: '草稿箱', desc: '按项目归档 · 可随时转入文案灵感' },
+    copy: { title: '文案灵感', desc: '按项目归档 · 可与草稿箱互转' },
     analytics: { title: '数据分析', desc: '记录各平台已发布内容的表现，和文案灵感对得上' },
     time: { title: '工时', desc: '专注计时与本周工时记录' },
     quotes: { title: '客户报价', desc: '把报价和状态放在一个地方' },
@@ -38,6 +38,8 @@
     analyticsAccountFilter: 'all',
     assetFilter: 'all',
     copyFilter: 'all',
+    draftProjectFilter: 'all',
+    docProjectFilter: 'all',
     todoAddOpen: false,
     chatBusy: false,
     chatDraft: '',
@@ -153,10 +155,10 @@
     ws.ui = Object.assign({ focusTaskId: null }, ws.ui || {});
     ws.tasks = Array.isArray(ws.tasks) ? ws.tasks.map((t) => Object.assign({ priority: false }, t)) : [];
     ws.projects = Array.isArray(ws.projects) ? ws.projects.map((p) => Object.assign({ priority: false }, p)) : [];
-    ws.docs = Array.isArray(ws.docs) ? ws.docs.map((d) => Object.assign({ history: [], photos: [] }, d)) : [];
-    ws.docs.forEach((d) => { if (!Array.isArray(d.photos)) d.photos = []; });
-    ws.drafts = Array.isArray(ws.drafts) ? ws.drafts.map((d) => Object.assign({ photos: [] }, d)) : [];
-    ws.drafts.forEach((d) => { if (!Array.isArray(d.photos)) d.photos = []; });
+    ws.docs = Array.isArray(ws.docs) ? ws.docs.map((d) => Object.assign({ history: [], photos: [], projectId: '' }, d)) : [];
+    ws.docs.forEach((d) => { if (!Array.isArray(d.photos)) d.photos = []; if (!d.projectId) d.projectId = ''; });
+    ws.drafts = Array.isArray(ws.drafts) ? ws.drafts.map((d) => Object.assign({ photos: [], projectId: '' }, d)) : [];
+    ws.drafts.forEach((d) => { if (!Array.isArray(d.photos)) d.photos = []; if (!d.projectId) d.projectId = ''; });
     ws.analytics = Array.isArray(ws.analytics) ? ws.analytics.map((r) => Object.assign({ photos: [] }, r)) : [];
     ws.analytics.forEach((r) => { if (!Array.isArray(r.photos)) r.photos = []; });
     ws.schedules = Array.isArray(ws.schedules) ? ws.schedules : [];
@@ -230,6 +232,59 @@
   }
   function sortedDrafts() {
     return [...S.ws.drafts].sort((a, b) => (parseDate(b.updatedAt) || 0) - (parseDate(a.updatedAt) || 0));
+  }
+  /* 草稿 / 文案的项目归档与互转 */
+  const RECORD_COLORS = ['#0EA5E9', '#EC4899', '#F59E0B', '#8B5CF6', '#10B981', '#F97316', '#6366F1', '#64748B'];
+  function recordProjectId(rec) {
+    const id = rec && rec.projectId ? String(rec.projectId) : '';
+    return id && findProject(id) ? id : '';
+  }
+  function recordProjectKey(rec) { return recordProjectId(rec) || '__unassigned__'; }
+  function recordProjectName(rec) {
+    const id = recordProjectId(rec);
+    const p = id ? findProject(id) : null;
+    return p ? (p.name || '未命名项目') : '未分项目';
+  }
+  function projectDotColor(projectId) {
+    if (!projectId) return '#CBD5E1';
+    const i = S.ws.projects.findIndex((p) => p.id === projectId);
+    return RECORD_COLORS[(i >= 0 ? i : 0) % RECORD_COLORS.length];
+  }
+  function projectChipHtml(rec) {
+    const pid = recordProjectId(rec);
+    return `<span class="proj-chip"><i class="pdot" style="background:${projectDotColor(pid)}"></i>${esc(recordProjectName(rec))}</span>`;
+  }
+  function fmtListUpdate(iso) {
+    const d = parseDate(iso);
+    if (!d) return '';
+    return `${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;
+  }
+  function normalizeRecordFilter(filter, records) {
+    if (!filter || filter === 'all') return 'all';
+    return records.some((r) => recordProjectKey(r) === filter) ? filter : 'all';
+  }
+  function projectFilterBarHtml(kind, records, activeFilter) {
+    if (!records.length) return '';
+    const counts = {};
+    records.forEach((r) => { const k = recordProjectKey(r); counts[k] = (counts[k] || 0) + 1; });
+    const action = kind === 'draft' ? 'draft-project-filter' : 'doc-project-filter';
+    const chips = [`<button class="pb-chip${activeFilter === 'all' ? ' on' : ''}" data-action="${action}" data-project="all">${ic('folder')}全部项目<em>${records.length}</em></button>`];
+    S.ws.projects.forEach((p) => {
+      const n = counts[p.id] || 0;
+      if (!n) return;
+      chips.push(`<button class="pb-chip${activeFilter === p.id ? ' on' : ''}" data-action="${action}" data-project="${esc(p.id)}"><i class="pdot" style="background:${projectDotColor(p.id)}"></i>${esc(p.name || '未命名项目')}<em>${n}</em></button>`);
+    });
+    const un = counts.__unassigned__ || 0;
+    if (un) chips.push(`<button class="pb-chip${activeFilter === '__unassigned__' ? ' on' : ''}" data-action="${action}" data-project="__unassigned__"><i class="pdot" style="background:#CBD5E1"></i>未分项目<em>${un}</em></button>`);
+    const note = kind === 'draft'
+      ? '草稿箱 ⇄ 文案灵感 · 项目和照片一起带过去'
+      : '文案灵感 ⇄ 草稿箱 · 没写完可以随时退回';
+    return `<section class="wb-card project-bar"><span class="pb-label">${ic('folder')}项目</span>${chips.join('')}<span class="pb-note">${note}</span></section>`;
+  }
+  function projectSelectHtml(rec, selectId, changeKey) {
+    const current = recordProjectId(rec);
+    const opts = ['<option value="">未分项目</option>'].concat(S.ws.projects.map((p) => `<option value="${esc(p.id)}"${current === p.id ? ' selected' : ''}>${esc(p.name || '未命名项目')}${p.archived ? '（已归档）' : ''}</option>`)).join('');
+    return `<span class="proj-field">${ic('folder')}<select id="${selectId}" data-change="${changeKey}" aria-label="所属项目">${opts}</select></span>`;
   }
   function draftWordCount(text) {
     return String(text || '').replace(/\s/g, '').length;
@@ -1339,12 +1394,16 @@
   function deleteProject(id) {
     const p = findProject(id); if (!p) return;
     confirmDialog({
-      title: '删除项目', message: `确定删除「${esc(p.name)}」吗？这个项目下的待办会保留，但不再属于任何项目。`, okText: '删除',
+      title: '删除项目', message: `确定删除「${esc(p.name)}」吗？这个项目下的待办、草稿和文案会保留，但不再属于任何项目。`, okText: '删除',
       onOk() {
         S.ws.projects = S.ws.projects.filter((x) => x.id !== id);
         S.ws.tasks.forEach((t) => { if (t.projectId === id) t.projectId = ''; });
+        S.ws.docs.forEach((d) => { if (d.projectId === id) d.projectId = ''; });
+        S.ws.drafts.forEach((d) => { if (d.projectId === id) d.projectId = ''; });
         S.ws.time.sessions.forEach((s) => { if (s.projectId === id) s.projectId = null; });
         if (S.selectedProjectId === id) S.selectedProjectId = null;
+        if (S.docProjectFilter === id) S.docProjectFilter = 'all';
+        if (S.draftProjectFilter === id) S.draftProjectFilter = 'all';
         S.mobileProjectDetail = false;
         scheduleSave(); renderView(); toast('已删除项目');
       }
@@ -1495,36 +1554,43 @@
   /* ===================== 草稿箱 ===================== */
   function renderDrafts() {
     renderChrome();
-    const list = sortedDrafts();
+    const allList = sortedDrafts();
+    S.draftProjectFilter = normalizeRecordFilter(S.draftProjectFilter, allList);
+    const list = S.draftProjectFilter === 'all' ? allList : allList.filter((d) => recordProjectKey(d) === S.draftProjectFilter);
     let active = list.find((d) => d.id === S.selectedDraftId);
     if (!active && list.length) { active = list[0]; S.selectedDraftId = active.id; }
     if (!active) S.selectedDraftId = null;
 
     const head = `<div class="page-head">
-      <div><h2>草稿箱</h2><p>还没定稿的想法、片段、客户原话都可以先丢在这里，边写边自动保存</p></div>
+      <div><h2>草稿箱</h2><p>还没定稿的想法、片段、客户原话先放这里，按项目归好类；定稿后一键转入文案灵感</p></div>
       <div class="actions"><button class="btn-primary" data-action="new-draft">${ic('plus')}新建草稿</button></div>
     </div>`;
+    const filterBar = projectFilterBarHtml('draft', allList, S.draftProjectFilter);
 
     const items = list.map((d) => `<button class="copy-item draft-item ${d.id === S.selectedDraftId ? 'active' : ''}" data-action="open-draft" data-id="${esc(d.id)}">
         <div class="doc-title">${esc(d.title || '未命名草稿')}</div>
         <div class="doc-excerpt">${esc(excerpt(d.content, 34))}</div>
-        <div class="copy-item-meta">${esc(fmtUpdate(d.updatedAt))} · ${draftWordCount(d.content)} 字${photosOf(d).length ? ` · 照片 ${photosOf(d).length}` : ''}</div>
+        <div class="copy-item-meta">${projectChipHtml(d)}<span>${esc(fmtListUpdate(d.updatedAt))} · ${draftWordCount(d.content)} 字${photosOf(d).length ? ` · 照片 ${photosOf(d).length}` : ''}</span></div>
       </button>`).join('');
 
+    const leftEmpty = allList.length
+      ? `<div class="empty" style="min-height:260px">${ic('draft')}<b>这个项目下还没有草稿</b><span>从右上角新建，或切回「全部项目」</span><button class="btn-outline sm" data-action="new-draft">${ic('plus')}新建草稿</button></div>`
+      : `<div class="empty" style="min-height:260px">${ic('draft')}<b>草稿箱是空的</b><span>新建一篇，随手记下还没定稿的内容</span><button class="btn-outline sm" data-action="new-draft">${ic('plus')}新建草稿</button></div>`;
     const left = `<div class="wb-card copy-list draft-list">
-      <div class="copy-list-head"><h3>全部草稿（${S.ws.drafts.length}）</h3></div>
-      ${items || `<div class="empty" style="min-height:260px">${ic('draft')}<b>草稿箱是空的</b><span>新建一篇，随手记下还没定稿的内容</span><button class="btn-outline sm" data-action="new-draft">${ic('plus')}新建草稿</button></div>`}
+      <div class="copy-list-head"><h3>全部草稿（${list.length}）</h3></div>
+      ${items || leftEmpty}
     </div>`;
 
     let right;
     if (!active) {
-      right = `<div class="wb-card copy-editor draft-editor"><div class="empty">${ic('draft')}<b>还没有草稿</b><span>把还没想好的句子、脚本片段或客户要求先记在这里</span><button class="btn-primary sm" data-action="new-draft">${ic('plus')}新建草稿</button></div></div>`;
+      right = `<div class="wb-card copy-editor draft-editor"><div class="empty">${ic('draft')}<b>${allList.length ? '这个项目下还没有草稿' : '还没有草稿'}</b><span>把还没想好的句子、脚本片段或客户要求先记在这里</span><button class="btn-primary sm" data-action="new-draft">${ic('plus')}新建草稿</button></div></div>`;
     } else {
       right = `<div class="wb-card copy-editor draft-editor">
         <button class="btn-sm-ghost mobile-back-btn" data-action="mobile-back-drafts">${ic('chevron-left')}全部草稿</button>
         <input class="editor-title" id="draftTitle" placeholder="草稿标题" value="${esc(active.title || '')}" autocomplete="off">
         <div class="editor-meta">
           <span>草稿</span>
+          ${projectSelectHtml(active, 'draftProject', 'draft-project')}
           <span id="draftUpdatedAt">更新于 ${esc(fmtUpdate(active.updatedAt))}</span>
           <span class="grow" style="flex:1"></span>
           <button class="btn-sm-ghost" data-action="add-draft-photos" data-id="${esc(active.id)}" title="导入参考照片">${ic('image')}导入照片</button>
@@ -1535,13 +1601,14 @@
         <div class="editor-foot">
           <span class="draft-count" id="draftCount">${draftWordCount(active.content)} 字</span>
           <span class="grow"></span>
+          <button class="btn-primary sm transfer-btn" data-action="draft-to-doc" title="定稿后转入文案灵感，项目和照片会一起带过去">${ic('file')}转入文案灵感</button>
           <button class="btn-sm-ghost" data-action="copy-draft">${ic('copy')}复制全文</button>
           <button class="btn-danger" data-action="del-draft" data-id="${esc(active.id)}">${ic('trash')}删除</button>
         </div>
       </div>`;
     }
 
-    $('#view').innerHTML = head + `<div class="copy-layout${S.mobileDraftDetail ? ' mobile-detail' : ''}">${left}${right}</div>`;
+    $('#view').innerHTML = head + filterBar + `<div class="copy-layout${S.mobileDraftDetail ? ' mobile-detail' : ''}">${left}${right}</div>`;
     $('#view').classList.toggle('mobile-detail-view', !!S.mobileDraftDetail);
 
     if (S.focusDraftTitle) {
@@ -1551,7 +1618,9 @@
   }
   function newDraft() {
     const t = nowIso();
-    const draft = { id: uid('dr'), title: '', content: '', photos: [], createdAt: t, updatedAt: t };
+    const filter = S.draftProjectFilter;
+    const projectId = filter && filter !== 'all' && filter !== '__unassigned__' && findProject(filter) ? filter : '';
+    const draft = { id: uid('dr'), title: '', content: '', projectId, photos: [], createdAt: t, updatedAt: t };
     S.ws.drafts.unshift(draft);
     S.selectedDraftId = draft.id;
     S.focusDraftTitle = true;
@@ -1567,16 +1636,71 @@
     if (item) {
       const t = item.querySelector('.doc-title'); if (t) t.textContent = d.title || '未命名草稿';
       const e = item.querySelector('.doc-excerpt'); if (e) e.textContent = excerpt(d.content, 34);
-      const m = item.querySelector('.copy-item-meta'); if (m) m.textContent = `${fmtUpdate(d.updatedAt)} · ${draftWordCount(d.content)} 字${photosOf(d).length ? ` · 照片 ${photosOf(d).length}` : ''}`;
+      const m = item.querySelector('.copy-item-meta span:last-child'); if (m) m.textContent = `${fmtListUpdate(d.updatedAt)} · ${draftWordCount(d.content)} 字${photosOf(d).length ? ` · 照片 ${photosOf(d).length}` : ''}`;
     }
     const metaTime = $('#draftUpdatedAt'); if (metaTime) metaTime.textContent = '更新于 ' + fmtUpdate(d.updatedAt);
     const count = $('#draftCount'); if (count) count.textContent = `${draftWordCount(d.content)} 字`;
   }
   function openDraft(id) {
-    if (!findDraft(id)) return;
+    const draft = findDraft(id);
+    if (!draft) return;
     S.selectedDraftId = id;
+    if (S.draftProjectFilter !== 'all' && recordProjectKey(draft) !== S.draftProjectFilter) S.draftProjectFilter = 'all';
     S.mobileDraftDetail = true;
     if (S.view === 'drafts') renderDrafts(); else go('drafts', { draftId: id });
+  }
+  function transferDraftToDoc() {
+    const draft = findDraft(S.selectedDraftId);
+    if (!draft) { toast('先选一篇草稿', 'err'); return; }
+    const now = nowIso();
+    const doc = {
+      id: draft.id, title: draft.title || '未命名', kind: draft.kind || '文案', projectId: recordProjectId(draft),
+      content: draft.content || '', photos: Array.isArray(draft.photos) ? draft.photos : [],
+      createdAt: draft.createdAt || now, updatedAt: now, history: []
+    };
+    S.ws.drafts = S.ws.drafts.filter((x) => x.id !== draft.id);
+    S.ws.docs.push(doc);
+    S.selectedDraftId = null;
+    S.selectedDocId = doc.id;
+    S.copyFilter = 'all';
+    S.docProjectFilter = 'all';
+    S.mobileDraftDetail = false;
+    scheduleSave(true);
+    go('copy', { docId: doc.id });
+    const proj = recordProjectId(doc) ? ` · ${recordProjectName(doc)}` : '';
+    toast('已转入文案灵感' + proj, 'ok');
+  }
+  function transferDocToDraft() {
+    const doc = findDoc(S.selectedDocId);
+    if (!doc) { toast('先选一篇文案', 'err'); return; }
+    const linkedN = docLinkedCount(doc.id);
+    const doMove = () => {
+      const now = nowIso();
+      const draft = {
+        id: doc.id, title: doc.title || '', kind: doc.kind || '文案', projectId: recordProjectId(doc),
+        content: doc.content || '', photos: Array.isArray(doc.photos) ? doc.photos : [],
+        createdAt: doc.createdAt || now, updatedAt: now
+      };
+      S.ws.docs = S.ws.docs.filter((x) => x.id !== doc.id);
+      S.ws.drafts.push(draft);
+      S.selectedDocId = null;
+      S.selectedDraftId = draft.id;
+      S.draftProjectFilter = 'all';
+      S.copyFilter = 'all';
+      S.mobileCopyDetail = false;
+      scheduleSave(true);
+      go('drafts', { draftId: draft.id });
+      const proj = recordProjectId(draft) ? ` · ${recordProjectName(draft)}` : '';
+      toast((linkedN ? `已退回草稿箱，${linkedN} 条发布记录保留` : '已退回草稿箱') + proj, 'ok');
+    };
+    if (linkedN) {
+      confirmDialog({
+        title: '退回草稿箱',
+        message: `这篇文案关联了 ${linkedN} 条发布记录。退回草稿箱后记录会保留，之后转回文案灵感时还会接回来。`,
+        okText: '退回草稿箱',
+        onOk: doMove
+      });
+    } else doMove();
   }
   function copyDraft() {
     const d = findDraft(S.selectedDraftId); if (!d) return;
@@ -1601,7 +1725,7 @@
   function docItemMeta(d) {
     const n = docLinkedCount(d.id);
     const pn = photosOf(d).length;
-    return `${d.kind || '文案'} · ${fmtUpdate(d.updatedAt)}${n ? ` · 已发布 ${n}` : ''}${pn ? ` · 照片 ${pn}` : ''}`;
+    return [d.kind || '文案', fmtListUpdate(d.updatedAt), n ? `已发布 ${n}` : '', pn ? `照片 ${pn}` : ''].filter(Boolean).join(' · ');
   }
   function docPublishPanelHtml(doc) {
     const linked = sortedAnalytics().filter((r) => r.docId === doc.id);
@@ -1620,16 +1744,19 @@
   }
   function renderCopy() {
     renderChrome();
-    let list = sortedDocs();
-    if (S.copyFilter !== 'all') list = list.filter((d) => d.kind === S.copyFilter);
+    const allDocs = sortedDocs();
+    S.docProjectFilter = normalizeRecordFilter(S.docProjectFilter, allDocs);
+    let list = S.docProjectFilter === 'all' ? allDocs : allDocs.filter((d) => recordProjectKey(d) === S.docProjectFilter);
+    if (S.copyFilter !== 'all') list = list.filter((d) => (d.kind || '文案') === S.copyFilter);
     let active = list.find((d) => d.id === S.selectedDocId);
     if (!active && list.length) { active = list[0]; S.selectedDocId = active.id; }
     if (!active) S.selectedDocId = null;
 
     const head = `<div class="page-head">
-      <div><h2>文案灵感</h2><p>边写边自动保存；写不下去就点 AI 美化，原稿会留在历史里</p></div>
+      <div><h2>文案灵感</h2><p>按项目整理文案和灵感；写到一半可以一键退回草稿箱继续改，两个板块随时互通</p></div>
       <div class="actions"><button class="btn-primary" data-action="new-doc">${ic('plus')}新建文案</button></div>
     </div>`;
+    const filterBar = projectFilterBarHtml('doc', allDocs, S.docProjectFilter);
 
     const tabs = [['all', '全部'], ['文案', '文案'], ['灵感', '灵感']].map(([k, label]) =>
       `<button class="copy-tab ${S.copyFilter === k ? 'active' : ''}" data-action="copy-tab" data-filter="${k}">${label}</button>`).join('');
@@ -1637,18 +1764,22 @@
     const items = list.map((d) => `<button class="copy-item ${d.id === S.selectedDocId ? 'active' : ''}" data-action="open-doc" data-id="${esc(d.id)}">
         <div class="doc-title">${esc(d.title || '未命名')}</div>
         <div class="doc-excerpt">${esc(excerpt(d.content, 34))}</div>
-        <div class="copy-item-meta">${esc(docItemMeta(d))}</div>
+        <div class="copy-item-meta">${projectChipHtml(d)}<span>${esc(docItemMeta(d))}</span></div>
       </button>`).join('');
 
+    const emptyTitle = allDocs.length
+      ? (S.docProjectFilter !== 'all' ? '这个项目下还没有内容' : '这个分类下还没有内容')
+      : '还没有文案或灵感';
+    const emptyDesc = allDocs.length ? '切到「全部项目 / 全部」看看，或者新建一篇' : '新建一篇，或者从「今日」快捷记一句';
     const left = `<div class="wb-card copy-list">
-      <div class="copy-list-head"><h3>全部内容（${S.ws.docs.length}）</h3></div>
+      <div class="copy-list-head"><h3>全部内容（${list.length}）</h3></div>
       <div class="copy-tabs">${tabs}</div>
-      ${items || `<div class="empty" style="min-height:200px"><span>${S.ws.docs.length ? '这个分类下还没有内容' : '还没有文案或灵感'}</span>${S.ws.docs.length ? '' : `<button class="btn-outline sm" data-action="new-doc">${ic('plus')}写第一篇</button>`}</div>`}
+      ${items || `<div class="empty" style="min-height:200px"><span>${emptyTitle}</span>${allDocs.length ? '' : `<button class="btn-outline sm" data-action="new-doc">${ic('plus')}写第一篇</button>`}</div>`}
     </div>`;
 
     let right;
     if (!active) {
-      right = `<div class="wb-card copy-editor"><div class="empty">${ic('file')}<b>${S.ws.docs.length ? '这个分类下还没有内容' : '还没有文案或灵感'}</b><span>新建一篇，或者从「今日」快捷记一句</span><button class="btn-primary sm" data-action="new-doc">${ic('plus')}新建文案</button></div></div>`;
+      right = `<div class="wb-card copy-editor"><div class="empty">${ic('file')}<b>${emptyTitle}</b><span>${emptyDesc}</span><button class="btn-primary sm" data-action="new-doc">${ic('plus')}新建文案</button></div></div>`;
     } else {
       const kind = active.kind || '文案';
       right = `<div class="wb-card copy-editor">
@@ -1656,7 +1787,8 @@
         <input class="editor-title" id="docTitle" placeholder="标题" value="${esc(active.title || '')}" autocomplete="off">
         <div class="editor-meta">
           <button class="btn-sm-ghost" data-action="doc-toggle-kind" title="点击切换类型">${ic('file')}${esc(kind)}</button>
-          <span>更新于 ${esc(fmtUpdate(active.updatedAt))}</span>
+          ${projectSelectHtml(active, 'docProject', 'doc-project')}
+          <span id="docUpdatedAt">更新于 ${esc(fmtUpdate(active.updatedAt))}</span>
           <span class="grow" style="flex:1"></span>
           <button class="btn-sm-ghost" data-action="add-doc-photos" data-id="${esc(active.id)}" title="导入参考照片">${ic('image')}导入照片</button>
           <button class="btn-sm-ghost" data-action="new-analytics-for-doc" data-id="${esc(active.id)}" title="把这篇文章的发布数据记下来">${ic('chart')}记录发布数据</button>
@@ -1669,13 +1801,14 @@
           <button class="ai-btn" data-action="doc-polish" ${S.polishBusy ? 'disabled' : ''}>${ic('sparkles')}${S.polishBusy ? '美化中…' : 'AI 美化'}</button>
           ${active.history && active.history.length ? `<button class="btn-sm-ghost" data-action="doc-history" title="恢复上一版正文">${ic('clock')}恢复上一版</button>` : ''}
           <span class="grow"></span>
+          <button class="transfer-out" data-action="doc-to-draft" title="退回草稿箱继续修改，项目和照片会一起带过去">${ic('draft')}退回草稿箱</button>
           <button class="btn-sm-ghost" data-action="doc-copy">${ic('copy')}复制</button>
           <button class="btn-danger" data-action="doc-delete">${ic('trash')}删除</button>
         </div>
       </div>`;
     }
 
-    $('#view').innerHTML = head + `<div class="copy-layout${S.mobileCopyDetail ? ' mobile-detail' : ''}">${left}${right}</div>`;
+    $('#view').innerHTML = head + filterBar + `<div class="copy-layout${S.mobileCopyDetail ? ' mobile-detail' : ''}">${left}${right}</div>`;
     $('#view').classList.toggle('mobile-detail-view', !!S.mobileCopyDetail);
 
     if (S.focusDocTitle) {
@@ -1683,15 +1816,17 @@
       requestAnimationFrame(() => { const t = $('#docTitle'); if (t) { t.focus(); t.select(); } });
     }
   }
-  function createDoc(kind, title, content) {
+  function createDoc(kind, title, content, projectId = '') {
     const t = nowIso();
-    const doc = { id: uid('d'), title: title || '未命名', kind: kind || '文案', content: content || '', photos: [], createdAt: t, updatedAt: t, history: [] };
+    const doc = { id: uid('d'), title: title || '未命名', kind: kind || '文案', projectId: projectId || '', content: content || '', photos: [], createdAt: t, updatedAt: t, history: [] };
     S.ws.docs.push(doc);
     S.selectedDocId = doc.id;
     return doc;
   }
   function newDoc() {
-    const doc = createDoc('文案', '', '');
+    const filter = S.docProjectFilter;
+    const projectId = filter && filter !== 'all' && filter !== '__unassigned__' && findProject(filter) ? filter : '';
+    const doc = createDoc('文案', '', '', projectId);
     S.copyFilter = 'all';
     S.focusDocTitle = true;
     scheduleSave();
@@ -1706,10 +1841,9 @@
     if (item) {
       const t = item.querySelector('.doc-title'); if (t) t.textContent = doc.title || '未命名';
       const e = item.querySelector('.doc-excerpt'); if (e) e.textContent = excerpt(doc.content, 34);
-      const m = item.querySelector('.copy-item-meta'); if (m) m.textContent = docItemMeta(doc);
+      const m = item.querySelector('.copy-item-meta span:last-child'); if (m) m.textContent = docItemMeta(doc);
     }
-    const meta = document.querySelector('.editor-meta');
-    if (meta) { const spans = meta.querySelectorAll('span'); if (spans[0]) spans[0].textContent = '更新于 ' + fmtUpdate(doc.updatedAt); }
+    const metaTime = $('#docUpdatedAt'); if (metaTime) metaTime.textContent = '更新于 ' + fmtUpdate(doc.updatedAt);
   }
   async function polishDoc() {
     const doc = findDoc(S.selectedDocId); if (!doc) return;
@@ -1883,6 +2017,7 @@
 
     const rows = filtered.map((r) => {
       const doc = r.docId ? findDoc(r.docId) : null;
+      const draft = !doc && r.docId ? findDraft(r.docId) : null;
       const hasUrl = /^https?:\/\//i.test(r.url || '');
       const photos = photosOf(r);
       const cover = photos[0];
@@ -1892,7 +2027,7 @@
             ${cover ? `<button class="an-cover" data-action="view-photo" data-kind="analytics" data-owner="${esc(r.id)}" data-photo="${esc(cover.id)}" title="查看作品照片"><img src="${cover.data}" alt="${esc(cover.name || '作品照片')}" loading="lazy">${photos.length > 1 ? `<span class="an-cover-n">${photos.length}</span>` : ''}</button>` : ''}
             <div class="an-title-body">
               <div class="strong an-title" title="${esc(r.title || '未命名作品')}">${esc(r.title || '未命名作品')}</div>
-              ${doc ? `<button class="an-doc-link" data-action="open-doc" data-id="${esc(doc.id)}" title="打开关联的文案灵感">${ic('file')}<span>${esc(doc.title || '未命名文案')}</span></button>` : (r.docId ? `<span class="an-doc-missing">原文案已删除</span>` : '')}
+              ${doc ? `<button class="an-doc-link" data-action="open-doc" data-id="${esc(doc.id)}" title="打开关联的文案灵感">${ic('file')}<span>${esc(doc.title || '未命名文案')}</span></button>` : (draft ? `<button class="an-doc-link" data-action="open-draft" data-id="${esc(draft.id)}" title="打开关联的草稿">${ic('draft')}<span>${esc(draft.title || '未命名草稿')}（草稿箱）</span></button>` : (r.docId ? `<span class="an-doc-missing">原文案已删除</span>` : ''))}
               ${r.note ? `<div class="an-note" title="${esc(r.note)}">${esc(excerpt(r.note, 36))}</div>` : ''}
             </div>
           </div>
@@ -2995,6 +3130,10 @@
       case 'open-draft': openDraft(id); break;
       case 'copy-draft': copyDraft(); break;
       case 'del-draft': deleteDraft(id); break;
+      case 'draft-project-filter': S.draftProjectFilter = el.dataset.project || 'all'; S.mobileDraftDetail = false; renderDrafts(); break;
+      case 'draft-to-doc': transferDraftToDoc(); break;
+      case 'doc-project-filter': S.docProjectFilter = el.dataset.project || 'all'; S.mobileCopyDetail = false; renderCopy(); break;
+      case 'doc-to-draft': transferDocToDraft(); break;
       case 'new-analytics': openAnalyticsModal(null); break;
       case 'new-analytics-for-doc': openAnalyticsModal(null, { docId: id }); break;
       case 'edit-analytics': openAnalyticsModal(id); break;
@@ -3005,7 +3144,7 @@
       case 'archive-project': archiveProject(id); break;
       case 'delete-project': deleteProject(id); break;
       case 'restore-project': restoreProject(id); break;
-      case 'open-doc': S.selectedDocId = id; S.mobileCopyDetail = true; if (S.view === 'copy') renderCopy(); else { if (S.copyFilter !== 'all' && !S.ws.docs.find((d) => d.id === id && (S.copyFilter === 'all' || d.kind === S.copyFilter))) { /* 保持筛选 */ } go('copy', { docId: id }); } break;
+      case 'open-doc': { const doc = findDoc(id); S.selectedDocId = id; if (doc) { if (S.docProjectFilter !== 'all' && recordProjectKey(doc) !== S.docProjectFilter) S.docProjectFilter = 'all'; if (S.copyFilter !== 'all' && (doc.kind || '文案') !== S.copyFilter) S.copyFilter = 'all'; } S.mobileCopyDetail = true; if (S.view === 'copy') renderCopy(); else go('copy', { docId: id, filter: S.copyFilter }); break; }
       case 'open-copy-new': newDoc(); break;
       case 'new-doc': newDoc(); break;
       case 'quick-polish': quickPolish(); break;
@@ -3105,7 +3244,17 @@
     });
     document.addEventListener('change', (e) => {
       const t = e.target;
-      if (t.matches && t.matches('select[data-change="quote-status"]')) {
+      if (t.id === 'draftProject') {
+        const d = findDraft(S.selectedDraftId); if (!d) return;
+        d.projectId = t.value || ''; d.updatedAt = nowIso(); scheduleSave();
+        if (S.draftProjectFilter !== 'all' && recordProjectKey(d) !== S.draftProjectFilter) S.draftProjectFilter = 'all';
+        renderDrafts(); toast('已归到「' + recordProjectName(d) + '」', 'ok', 1600);
+      } else if (t.id === 'docProject') {
+        const d = findDoc(S.selectedDocId); if (!d) return;
+        d.projectId = t.value || ''; d.updatedAt = nowIso(); scheduleSave();
+        if (S.docProjectFilter !== 'all' && recordProjectKey(d) !== S.docProjectFilter) S.docProjectFilter = 'all';
+        renderCopy(); toast('已归到「' + recordProjectName(d) + '」', 'ok', 1600);
+      } else if (t.matches && t.matches('select[data-change="quote-status"]')) {
         const q = S.ws.quotes.find((x) => x.id === t.dataset.id); if (!q) return;
         q.status = t.value; q.updatedAt = nowIso(); scheduleSave();
       } else if (t.matches && t.matches('select[data-change="analytics-account-filter"]')) {
