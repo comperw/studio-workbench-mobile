@@ -1,14 +1,14 @@
 /* WorkSpace · 手机端 Service Worker
  * 只缓存页面外壳，保证离线也能打开；业务数据由 gh-adapter.js 存在 IndexedDB。
  */
-const CACHE = 'workspace-mobile-v1.3.1';
+const CACHE = 'workspace-mobile-v1.3.2';
 const SHELL = [
   './',
   './index.html',
-  './styles.css?v=1.3.1',
+  './styles.css?v=1.3.2',
   './standalone.css',
-  './app.js?v=1.3.1',
-  './gh-adapter.js?v=1.3.1',
+  './app.js?v=1.3.2',
+  './gh-adapter.js?v=1.3.2',
   './manifest.webmanifest',
   './icons/icon-180.png',
   './icons/icon-192.png',

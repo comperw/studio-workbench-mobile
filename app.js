@@ -1208,8 +1208,8 @@
         }
       } else {
         const parts = [];
-        if (q.blocker) parts.push(`<span class="qi-k">卡在</span> ${esc(q.blocker)}`);
-        if (q.nextStep) parts.push(`<span class="qi-k">下一步</span> ${esc(q.nextStep)}`);
+        if (q.blocker) parts.push(`<span class="qi-part"><span class="qi-k">卡在</span> ${esc(q.blocker)}</span>`);
+        if (q.nextStep) parts.push(`<span class="qi-part"><span class="qi-k">下一步</span> ${esc(q.nextStep)}</span>`);
         detailHtml = parts.length
           ? `<div class="qi-detail">${parts.join('<span class="qi-dot">·</span>')}</div>`
           : `<div class="qi-detail qi-detail-empty">还没补「卡在哪 / 下一步」</div>`;
