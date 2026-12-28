@@ -1,7 +1,7 @@
 {
-  "name": "一人工作室 · 手机工作台",
-  "short_name": "一人工作室",
-  "description": "一人工作室工作台手机独立版，直接读写 GitHub 私有仓库数据",
+  "name": "WorkSpace",
+  "short_name": "WorkSpace",
+  "description": "WorkSpace 手机端，直接读写 GitHub 私有仓库数据",
   "lang": "zh-CN",
   "start_url": "./",
   "scope": "./",

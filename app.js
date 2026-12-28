@@ -1,4 +1,4 @@
-/* 一人工作室工作台 · 前端逻辑（原生 JS，无依赖） */
+/* WorkSpace · 手机端前端逻辑（原生 JS，无依赖） */
 (function () {
   'use strict';
 
@@ -24,7 +24,7 @@
   const PLATFORMS = ['抖音', '小红书', '视频号', 'B站', '快手', '公众号', '其他'];
   const PLATFORM_COLORS = { '抖音': '#111827', '小红书': '#E11D48', '视频号': '#16A34A', 'B站': '#0EA5E9', '快手': '#EA580C', '公众号': '#059669', '其他': '#64748B' };
   const ACCOUNT_UNSET = '__unset__';
-  const APP_BUILT = '1.9.0';
+  const APP_BUILT = '1.10.0';
   const GOAL_LEVELS = [
     { key: 'year', label: '年度目标', short: '年度', desc: '年度目标', color: '#0284C7' },
     { key: 'quarter', label: '季度目标', short: '季度', desc: '季度目标', color: '#7C3AED' },
@@ -53,6 +53,9 @@
     goalLevel: 'week',
     goalPeriods: { year: '', quarter: '', month: '', week: '' },
     todoAddOpen: false,
+    openBranches: new Set(),
+    issuesExpanded: false,
+    issueEditId: null,
     chatBusy: false,
     chatDraft: '',
     polishBusy: false,
@@ -165,9 +168,52 @@
     ws.schema = 1;
     ws.meta = Object.assign({ workspaceName: '一人工作室', createdAt: nowIso(), updatedAt: nowIso() }, ws.meta || {});
     ws.ui = Object.assign({ focusTaskId: null }, ws.ui || {});
-    ws.tasks = Array.isArray(ws.tasks) ? ws.tasks.map((t) => Object.assign({ priority: false }, t)) : [];
+    ws.tasks = Array.isArray(ws.tasks) ? ws.tasks.filter((t) => t && typeof t === 'object').map((t) => Object.assign({ priority: false, parentId: '', sourceIssueId: '' }, t)) : [];
+    ws.tasks.forEach((t) => {
+      t.parentId = String(t.parentId || '').trim();
+      t.sourceIssueId = String(t.sourceIssueId || '').trim();
+      t.projectId = String(t.projectId || '');
+      t.dueAt = String(t.dueAt || '');
+      t.done = !!t.done;
+      if (!t.done) t.completedAt = '';
+    });
+    (function normalizeTaskTree() {
+      const byId = new Map(ws.tasks.filter((t) => t.id).map((t) => [t.id, t]));
+      ws.tasks.forEach((t) => {
+        if (!t.parentId) return;
+        const parent = byId.get(t.parentId);
+        if (!parent || parent === t || parent.parentId) { t.parentId = ''; return; }
+        t.projectId = parent.projectId || '';
+        t.dueAt = parent.dueAt || '';
+        t.priority = false;
+      });
+      const kidsByParent = new Map();
+      ws.tasks.forEach((t) => { if (!t.parentId) return; if (!kidsByParent.has(t.parentId)) kidsByParent.set(t.parentId, []); kidsByParent.get(t.parentId).push(t); });
+      kidsByParent.forEach((kids, pid) => {
+        const parent = byId.get(pid); if (!parent) return;
+        const allDone = kids.length > 0 && kids.every((k) => k.done);
+        if (allDone && !parent.done) { parent.done = true; parent.completedAt = parent.completedAt || nowIso(); }
+        else if (!allDone && parent.done) { parent.done = false; parent.completedAt = ''; }
+      });
+    })();
     ws.projects = Array.isArray(ws.projects) ? ws.projects.map((p) => Object.assign({ priority: false }, p)) : [];
     ws.goals = Array.isArray(ws.goals) ? ws.goals.map(normalizeGoal).filter(Boolean) : [];
+    ws.issues = Array.isArray(ws.issues) ? ws.issues.filter((q) => q && typeof q === 'object' && String(q.title || '').trim()).map((q) => {
+      const done = !!q.done;
+      const date = String(q.date || '').slice(0, 10) || todayISO();
+      return Object.assign({ blocker: '', nextStep: '', convertedTaskId: '' }, q, {
+        id: q.id || uid('iss'),
+        title: String(q.title || '').trim(),
+        blocker: String(q.blocker || '').trim(),
+        nextStep: String(q.nextStep || '').trim(),
+        done,
+        date,
+        convertedTaskId: String(q.convertedTaskId || '').trim(),
+        createdAt: q.createdAt || nowIso(),
+        updatedAt: q.updatedAt || q.createdAt || nowIso(),
+        completedAt: done ? (q.completedAt || q.updatedAt || q.createdAt || nowIso()) : ''
+      });
+    }) : [];
     ws.docs = Array.isArray(ws.docs) ? ws.docs.map((d) => Object.assign({ history: [], photos: [], projectId: '' }, d)) : [];
     ws.docs.forEach((d) => { if (!Array.isArray(d.photos)) d.photos = []; if (!d.projectId) d.projectId = ''; });
     ws.drafts = Array.isArray(ws.drafts) ? ws.drafts.map((d) => Object.assign({ photos: [], projectId: '' }, d)) : [];
@@ -213,8 +259,18 @@
     return S.ws.projects.filter((p) => !p.archived && p.status !== 'done')
       .sort((a, b) => Number(!!b.priority) - Number(!!a.priority) || (a.status === 'paused' ? 1 : 0) - (b.status === 'paused' ? 1 : 0) || (parseDate(b.updatedAt) || 0) - (parseDate(a.updatedAt) || 0));
   }
+  function findTask(id) { return S.ws.tasks.find((t) => t.id === id) || null; }
+  function childTasksOf(parentId) {
+    return S.ws.tasks.filter((t) => t.parentId === parentId)
+      .sort((a, b) => (parseDate(a.createdAt) || 0) - (parseDate(b.createdAt) || 0));
+  }
+  function branchStats(parent) {
+    const kids = childTasksOf(parent.id);
+    const done = kids.filter((k) => k.done).length;
+    return { kids, total: kids.length, done, pct: kids.length ? Math.round(done / kids.length * 100) : 0, allDone: kids.length > 0 && done === kids.length };
+  }
   function sortedOpenTasks() {
-    return S.ws.tasks.filter((t) => !t.done).sort((a, b) => {
+    return S.ws.tasks.filter((t) => !t.done && !t.parentId).sort((a, b) => {
       const pr = Number(!!b.priority) - Number(!!a.priority);
       if (pr !== 0) return pr;
       const da = parseDate(a.dueAt); const db = parseDate(b.dueAt);
@@ -229,13 +285,13 @@
   }
   function doneTodayTasks() {
     const now = new Date();
-    return S.ws.tasks.filter((t) => t.done && sameDay(parseDate(t.completedAt), now))
+    return S.ws.tasks.filter((t) => !t.parentId && t.done && sameDay(parseDate(t.completedAt), now))
       .sort((a, b) => (parseDate(b.completedAt) || 0) - (parseDate(a.completedAt) || 0));
   }
   function getFocusTask() {
     const id = S.ws.ui.focusTaskId;
     if (id) {
-      const t = S.ws.tasks.find((x) => x.id === id && !x.done);
+      const t = S.ws.tasks.find((x) => x.id === id && !x.done && !x.parentId);
       if (t) return t;
     }
     return sortedOpenTasks()[0] || null;
@@ -862,7 +918,7 @@
     $$('.nav-item[data-nav]').forEach((b) => b.classList.toggle('active', b.dataset.nav === S.view));
     const activeTab = mobileTabFor(S.view);
     $$('.tab[data-tab]').forEach((b) => b.classList.toggle('active', b.dataset.tab === activeTab));
-    const name = S.ws.meta.workspaceName || '一人工作室';
+    const name = window.WB_STANDALONE ? 'WorkSpace' : (S.ws.meta.workspaceName || '一人工作室');
     $('#brandName').textContent = name;
     if ($('#mobileBrandName')) $('#mobileBrandName').textContent = name;
     document.title = `${name} · ${meta.title}`;
@@ -1100,6 +1156,108 @@
   }
 
   /* ===================== 今日 ===================== */
+  /* ===================== 今日疑难 ===================== */
+  function issueDayLabel(q) {
+    const d = parseDate(q && q.date); if (!d) return '';
+    const now = new Date();
+    const diff = dayDiff(d, now);
+    if (diff === 0) return '';
+    if (diff === -1) return '昨天';
+    if (d.getFullYear() === now.getFullYear()) return `${d.getMonth() + 1} 月 ${d.getDate()} 日`;
+    return `${d.getFullYear()} 年 ${d.getMonth() + 1} 月 ${d.getDate()} 日`;
+  }
+  function todayIssuesModel() {
+    const all = Array.isArray(S.ws.issues) ? S.ws.issues : [];
+    const today = todayISO();
+    const oldOpen = all.filter((q) => !q.done && String(q.date || '') < today)
+      .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')) || (parseDate(a.createdAt) || 0) - (parseDate(b.createdAt) || 0));
+    const todayOpen = all.filter((q) => !q.done && String(q.date || '') >= today)
+      .sort((a, b) => (parseDate(b.createdAt) || 0) - (parseDate(a.createdAt) || 0));
+    const doneToday = all.filter((q) => q.done && sameDay(parseDate(q.completedAt), new Date()))
+      .sort((a, b) => (parseDate(b.completedAt) || 0) - (parseDate(a.completedAt) || 0));
+    const list = [...oldOpen, ...todayOpen, ...doneToday];
+    const hiddenCount = Math.max(0, list.length - 4);
+    const shown = S.issuesExpanded ? list : list.slice(0, 4);
+    const openCount = all.filter((q) => !q.done).length;
+    return { list, shown, hiddenCount, openCount };
+  }
+  function todayIssuesHtml() {
+    const model = todayIssuesModel();
+    const rows = model.shown.map((q) => {
+      if (S.issueEditId === q.id) {
+        return `<div class="qi-row qi-editing" data-issue="${esc(q.id)}">
+          <div class="qi-editbox">
+            <div class="qi-edit-line"><span class="qi-edit-lbl">疑难</span><input class="qi-edit-inp" id="qiEditTitle" data-issue="${esc(q.id)}" value="${esc(q.title)}" placeholder="一句话写下卡点" autocomplete="off"></div>
+            <div class="qi-edit-line"><span class="qi-edit-lbl">卡在哪</span><input class="qi-edit-inp" id="qiEditBlocker" data-issue="${esc(q.id)}" value="${esc(q.blocker || '')}" placeholder="具体卡在什么地方（可留空）" autocomplete="off"></div>
+            <div class="qi-edit-line"><span class="qi-edit-lbl">下一步</span><input class="qi-edit-inp" id="qiEditNext" data-issue="${esc(q.id)}" value="${esc(q.nextStep || '')}" placeholder="接下来先试什么（可留空）" autocomplete="off"></div>
+            <div class="qi-edit-foot"><span class="tip">后两项可留空，之后再补</span><button class="btn-outline sm" data-action="cancel-issue-edit">取消</button><button class="btn-primary sm" data-action="save-issue-edit" data-id="${esc(q.id)}">保存</button></div>
+          </div>
+        </div>`;
+      }
+      const dayLabel = q.done ? '' : issueDayLabel(q);
+      const status = q.done ? 'done' : 'open';
+      const statusLabel = q.done ? '已解决' : '待解决';
+      let detailHtml = '';
+      if (q.done) {
+        if (q.convertedTaskId && findTask(q.convertedTaskId)) {
+          detailHtml = `<div class="qi-detail"><span class="qi-k">已转成待办</span> ${esc(q.title)}</div>`;
+        } else if (q.nextStep) {
+          detailHtml = `<div class="qi-detail"><span class="qi-k">结论</span> ${esc(q.nextStep)}</div>`;
+        } else if (q.blocker) {
+          detailHtml = `<div class="qi-detail"><span class="qi-k">卡在哪</span> ${esc(q.blocker)}</div>`;
+        }
+      } else {
+        const parts = [];
+        if (q.blocker) parts.push(`<span class="qi-k">卡在</span> ${esc(q.blocker)}`);
+        if (q.nextStep) parts.push(`<span class="qi-k">下一步</span> ${esc(q.nextStep)}`);
+        detailHtml = parts.length
+          ? `<div class="qi-detail">${parts.join('<span class="qi-dot">·</span>')}</div>`
+          : `<div class="qi-detail qi-detail-empty">还没补「卡在哪 / 下一步」</div>`;
+      }
+      const convertedAlive = !!(q.convertedTaskId && findTask(q.convertedTaskId));
+      const showConvert = !q.done && !convertedAlive;
+      return `<div class="qi-row ${q.done ? 'done' : ''}" data-issue="${esc(q.id)}">
+        <button class="qi-check" data-action="toggle-issue" data-id="${esc(q.id)}" title="${q.done ? '重新打开' : '标为已解决'}">${ic('check')}</button>
+        <div class="qi-main">
+          <div class="qi-title-row">
+            <span class="qi-title" title="${esc(q.title)}">${esc(q.title)}</span>
+            ${dayLabel ? `<span class="qi-day">${esc(dayLabel)}</span>` : ''}
+            <span class="qi-status ${status}">${statusLabel}</span>
+          </div>
+          ${detailHtml}
+        </div>
+        <div class="qi-actions">
+          ${showConvert ? `<button class="qi-convert" data-action="convert-issue" data-id="${esc(q.id)}" title="把标题带进今日待办">转待办</button>` : ''}
+          <button class="qi-edit" data-action="edit-issue" data-id="${esc(q.id)}" title="编辑疑难">${ic('edit')}</button>
+          <button class="qi-del" data-action="del-issue" data-id="${esc(q.id)}" title="删除">${ic('x')}</button>
+        </div>
+      </div>`;
+    }).join('');
+    const emptyHtml = model.list.length ? '' : `<div class="qi-empty">
+        <span class="qi-empty-ic">${ic('flag')}</span>
+        <b>今天还没有卡点</b>
+        <span>卡住时先记一条，别让它在脑子里一直转</span>
+      </div>`;
+    const moreHtml = model.list.length > 4
+      ? `<button class="qi-more ${S.issuesExpanded ? 'is-open' : ''}" data-action="toggle-issues-expand">${S.issuesExpanded ? '收起' : `展开其余 ${model.hiddenCount} 条`}${ic('chevron-right')}</button>`
+      : '';
+    return `<section class="wb-card qi-card today-issues-card" id="todayIssuesCard">
+      <div class="card-head">
+        <div class="qi-head-left"><h3>今日疑难</h3><span class="qi-count">${model.openCount ? `${model.openCount} 条待解决` : '0 条'}</span></div>
+        <button class="link-btn" data-action="focus-issue-input" title="记一条今日疑难">${ic('plus')}记一条</button>
+      </div>
+      <div class="qi-desc">今天卡住的地方先记这里，解决一条勾一条</div>
+      <div class="qi-addbar">
+        <span class="plus">${ic('plus')}</span>
+        <input class="qi-quick-input" id="qiQuickInput" placeholder="记下卡在哪，回车添加…" autocomplete="off">
+        <kbd>Enter</kbd>
+      </div>
+      ${rows ? `<div class="qi-list">${rows}</div>` : ''}
+      ${emptyHtml}
+      ${moreHtml}
+    </section>`;
+  }
+
   function renderToday() {
     renderChrome();
     const ws = S.ws;
@@ -1147,18 +1305,54 @@
       const meta = [];
       if (p) meta.push(esc(p.name));
       if (t.dueAt) meta.push(`<em class="${di.cls === 'overdue' ? 'overdue' : ''}">${esc(di.text)}</em>`);
-      const metaLine = (!t.done || meta.length) ? `<div class="todo-meta-line">
+      const srcTag = t.sourceIssueId ? `<span class="todo-source-tag">来自今日疑难</span>` : '';
+      const metaLine = (!t.done || meta.length || srcTag) ? `<div class="todo-meta-line">
           ${!t.done ? `<button class="todo-priority${t.priority ? ' active' : ''}" data-action="toggle-task-priority" data-id="${esc(t.id)}" title="${t.priority ? '取消优先' : '设为优先并置顶'}">${ic('flag')}<span>优先</span></button>` : ''}
           ${meta.length ? `<span class="todo-meta">${meta.join(' · ')}</span>` : ''}
+          ${srcTag}
         </div>` : '';
-      return `<div class="todo-row ${t.done ? 'done' : ''} ${focus && t.id === focus.id ? 'focus' : ''}${t.priority && !t.done ? ' is-priority' : ''}">
-        <button class="todo-check" data-action="toggle-task" data-id="${esc(t.id)}" title="${t.done ? '标为未完成' : '完成'}">${ic('check')}</button>
-        <div class="todo-main">
-          <button class="todo-titlebtn" data-action="focus-task" data-id="${esc(t.id)}" title="设为当前要务">${esc(t.title)}</button>
-          ${metaLine}
+      const rowCls = `todo-row ${t.done ? 'done' : ''} ${focus && t.id === focus.id ? 'focus' : ''}${t.priority && !t.done ? ' is-priority' : ''}`;
+      const stats = branchStats(t);
+      const openBranch = S.openBranches.has(t.id);
+      if (!stats.total && !openBranch) {
+        return `<div class="${rowCls} has-subadd">
+          <button class="todo-check" data-action="toggle-task" data-id="${esc(t.id)}" title="${t.done ? '标为未完成' : '完成'}">${ic('check')}</button>
+          <div class="todo-main">
+            <button class="todo-titlebtn" data-action="focus-task" data-id="${esc(t.id)}" title="设为当前要务">${esc(t.title)}</button>
+            ${metaLine}
+          </div>
+          <button class="todo-branch-add" data-action="focus-add-subtask" data-id="${esc(t.id)}" title="拆成子任务">${ic('plus')}</button>
+          <button class="todo-edit" data-action="edit-task" data-id="${esc(t.id)}" title="编辑待办内容、项目、日期">${ic('edit')}</button>
+          <button class="todo-del" data-action="del-task" data-id="${esc(t.id)}" title="删除">${ic('x')}</button>
+        </div>`;
+      }
+      const kidRows = stats.kids.map((k) => `<div class="branch-kid ${k.done ? 'done' : ''}">
+          <button class="todo-check" data-action="toggle-task" data-id="${esc(k.id)}" title="${k.done ? '标为未完成' : '完成'}">${ic('check')}</button>
+          <span class="branch-kid-title">${esc(k.title)}</span>
+          <button class="branch-kid-edit" data-action="edit-task" data-id="${esc(k.id)}" title="编辑子任务">${ic('edit')}</button>
+          <button class="branch-kid-del" data-action="del-task" data-id="${esc(k.id)}" title="删除子任务">${ic('x')}</button>
+        </div>`).join('');
+      return `<div class="branch-block ${openBranch ? 'is-open' : ''}">
+        <div class="${rowCls} branch-parent">
+          <button class="todo-check" data-action="toggle-task" data-id="${esc(t.id)}" title="${t.done ? '取消整条分支' : '完成整条分支'}">${ic('check')}</button>
+          <button class="branch-toggle" data-action="toggle-branch" data-id="${esc(t.id)}" title="${openBranch ? '收起子任务' : '展开子任务'}">${ic('chevron-right')}</button>
+          <div class="todo-main">
+            <button class="todo-titlebtn" data-action="focus-task" data-id="${esc(t.id)}" title="设为当前要务">${esc(t.title)}</button>
+            ${metaLine}
+          </div>
+          <span class="branch-progress ${stats.allDone ? 'done' : ''}" title="已完成 ${stats.done}/${stats.total} 个子任务"${stats.total ? '' : ' style="display:none"'}><span class="bp-bar"><i style="width:${stats.pct}%"></i></span>${stats.done}/${stats.total}</span>
+          <button class="branch-add" data-action="focus-add-subtask" data-id="${esc(t.id)}" title="添加子任务">${ic('plus')}</button>
+          <button class="todo-edit" data-action="edit-task" data-id="${esc(t.id)}" title="编辑待办内容、项目、日期">${ic('edit')}</button>
+          <button class="todo-del" data-action="del-task" data-id="${esc(t.id)}" title="删除待办（会连同子任务）">${ic('x')}</button>
         </div>
-        <button class="todo-edit" data-action="edit-task" data-id="${esc(t.id)}" title="编辑待办内容、项目、日期">${ic('edit')}</button>
-        <button class="todo-del" data-action="del-task" data-id="${esc(t.id)}" title="删除">${ic('x')}</button>
+        ${openBranch ? `<div class="branch-children">
+          ${kidRows}
+          <div class="branch-addrow">
+            <span class="plus">${ic('plus')}</span>
+            <input class="branch-add-input" id="addChildInput-${esc(t.id)}" data-parent="${esc(t.id)}" placeholder="添加子任务，回车保存" autocomplete="off">
+            <kbd class="enter">Enter</kbd>
+          </div>
+        </div>` : ''}
       </div>`;
     }).join('');
 
@@ -1276,6 +1470,8 @@
             </div>
             ${projRows ? `<div class="proj-list">${projRows}</div>` : `<div class="empty" style="min-height:96px"><b>还没有进行中的项目</b><button class="btn-outline sm" data-action="new-project">${ic('plus')}新建项目</button></div>`}
           </div>
+
+          ${todayIssuesHtml()}
         </div>
       </section>
 
@@ -1640,25 +1836,83 @@
   }
 
   /* ===================== 今日：任务操作 ===================== */
-  function toggleTask(id) {
-    const t = S.ws.tasks.find((x) => x.id === id); if (!t) return;
-    t.done = !t.done;
-    t.completedAt = t.done ? nowIso() : '';
-    t.updatedAt = nowIso();
-    if (t.done && S.ws.ui.focusTaskId === t.id) {
+  function syncParentCompletion(parent) {
+    if (!parent || parent.parentId) return;
+    const stats = branchStats(parent);
+    if (!stats.total) return;
+    if (stats.allDone && !parent.done) {
+      parent.done = true; parent.completedAt = nowIso(); parent.updatedAt = nowIso();
+    } else if (!stats.allDone && parent.done) {
+      parent.done = false; parent.completedAt = ''; parent.updatedAt = nowIso();
+    }
+  }
+  function normalizeFocusTask() {
+    const id = S.ws.ui.focusTaskId;
+    if (!id) return;
+    const f = S.ws.tasks.find((x) => x.id === id);
+    if (!f || f.done || f.parentId) {
       const next = sortedOpenTasks()[0];
       S.ws.ui.focusTaskId = next ? next.id : null;
     }
+  }
+  function toggleTask(id) {
+    const t = findTask(id); if (!t) return;
+    const now = nowIso();
+    if (!t.parentId) {
+      const kids = childTasksOf(t.id);
+      const nextDone = !t.done;
+      t.done = nextDone; t.completedAt = nextDone ? now : ''; t.updatedAt = now;
+      kids.forEach((k) => { k.done = nextDone; k.completedAt = nextDone ? now : ''; k.updatedAt = now; });
+    } else {
+      t.done = !t.done; t.completedAt = t.done ? now : ''; t.updatedAt = now;
+      const parent = findTask(t.parentId);
+      if (parent) syncParentCompletion(parent);
+    }
+    normalizeFocusTask();
     scheduleSave();
     renderView();
   }
+  function addSubtask(parentId, rawTitle) {
+    const parent = findTask(parentId);
+    if (!parent || parent.parentId) return false;
+    const title = String(rawTitle || '').trim();
+    if (!title) return false;
+    const now = nowIso();
+    const t = {
+      id: uid('t'), title, projectId: parent.projectId || '', dueAt: parent.dueAt || '', done: false, priority: false,
+      parentId: parent.id, sourceIssueId: '', createdAt: now, completedAt: '', updatedAt: now
+    };
+    S.ws.tasks.push(t);
+    if (parent.done) { parent.done = false; parent.completedAt = ''; parent.updatedAt = now; }
+    S.openBranches.add(parent.id);
+    scheduleSave();
+    renderView();
+    setTimeout(() => {
+      const inp = document.getElementById('addChildInput-' + parent.id);
+      if (inp) { inp.focus(); inp.scrollIntoView({ block: 'nearest' }); }
+    }, 20);
+    return true;
+  }
   function deleteTask(id) {
-    const t = S.ws.tasks.find((x) => x.id === id); if (!t) return;
+    const t = findTask(id); if (!t) return;
+    const kids = t.parentId ? [] : childTasksOf(t.id);
+    const msg = kids.length
+      ? `确定删除「${esc(t.title)}」吗？它下面的 ${kids.length} 个子任务也会一起删除。`
+      : `确定删除${t.parentId ? '子任务' : '待办'}「${esc(t.title)}」吗？`;
     confirmDialog({
-      title: '删除待办', message: `确定删除「${esc(t.title)}」吗？`, okText: '删除',
+      title: t.parentId ? '删除子任务' : '删除待办', message: msg, okText: '删除',
       onOk() {
-        S.ws.tasks = S.ws.tasks.filter((x) => x.id !== id);
-        if (S.ws.ui.focusTaskId === id) S.ws.ui.focusTaskId = null;
+        const removeIds = new Set([id, ...kids.map((k) => k.id)]);
+        S.ws.tasks = S.ws.tasks.filter((x) => !removeIds.has(x.id));
+        if (t.parentId) {
+          const parent = findTask(t.parentId);
+          if (parent) {
+            syncParentCompletion(parent);
+            if (!childTasksOf(parent.id).length) S.openBranches.delete(parent.id);
+          }
+        }
+        S.openBranches.delete(id);
+        normalizeFocusTask();
         scheduleSave(); renderView(); toast('已删除');
       }
     });
@@ -1669,7 +1923,7 @@
     if (!title) { toast('先写要做什么', 'err'); titleEl.focus(); return; }
     const projectId = ($('#addTaskProject') || {}).value || '';
     const dueAt = ($('#addTaskDue') || {}).value || '';
-    const t = { id: uid('t'), title, projectId, dueAt, done: false, priority: false, createdAt: nowIso(), completedAt: '', updatedAt: nowIso() };
+    const t = { id: uid('t'), title, projectId, dueAt, done: false, priority: false, parentId: '', sourceIssueId: '', createdAt: nowIso(), completedAt: '', updatedAt: nowIso() };
     S.ws.tasks.unshift(t);
     if (!S.ws.ui.focusTaskId) S.ws.ui.focusTaskId = t.id;
     S.todoAddOpen = false;
@@ -1678,7 +1932,7 @@
     toast('已加入今日待办', 'ok');
   }
   function toggleTaskPriority(id) {
-    const t = S.ws.tasks.find((x) => x.id === id); if (!t) return;
+    const t = findTask(id); if (!t || t.parentId) return;
     t.priority = !t.priority;
     t.updatedAt = nowIso();
     scheduleSave();
@@ -1686,24 +1940,30 @@
     toast(t.priority ? '已设为优先，置顶显示' : '已取消优先');
   }
   function focusTask(id) {
-    if (!S.ws.tasks.find((t) => t.id === id && !t.done)) return;
+    if (!S.ws.tasks.find((t) => t.id === id && !t.done && !t.parentId)) return;
     S.ws.ui.focusTaskId = id;
     scheduleSave();
     renderToday();
   }
   function openTaskEditModal(id) {
-    const t = S.ws.tasks.find((x) => x.id === id); if (!t) return;
+    const t = findTask(id); if (!t) return;
+    const isSub = !!t.parentId;
+    const parent = isSub ? findTask(t.parentId) : null;
     const projSorted = [...S.ws.projects].sort((a, b) => (a.archived ? 1 : 0) - (b.archived ? 1 : 0) || String(a.name || '').localeCompare(String(b.name || ''), 'zh'));
     const projOpts = `<option value="">无项目</option>` + projSorted.map((p) => `<option value="${esc(p.id)}" ${t.projectId === p.id ? 'selected' : ''}>${esc(p.name || '未命名项目')}${p.archived ? '（已归档）' : ''}</option>`).join('');
+    const formBody = isSub
+      ? `<div class="field"><label>子任务内容</label><input class="inp" id="editTaskTitle" value="${esc(t.title)}" placeholder="要做的那一步" autocomplete="off"></div>
+         <div class="task-sub-hint">${ic('flag')}<span>子任务跟随父项「${esc(parent ? parent.title : '')}」的项目和日期，不单独设优先。</span></div>`
+      : `<div class="field"><label>待办内容</label><input class="inp" id="editTaskTitle" value="${esc(t.title)}" placeholder="要做什么？" autocomplete="off"></div>
+         <div class="form-grid">
+           <div class="field"><label>所属项目</label><select class="sel" id="editTaskProject">${projOpts}</select></div>
+           <div class="field"><label>截止日期</label><input class="inp" id="editTaskDue" type="date" value="${esc(t.dueAt || '')}"></div>
+         </div>
+         <label class="check-line"><input type="checkbox" id="editTaskPriority" ${t.priority ? 'checked' : ''}><span>设为优先（在今日待办里置顶显示）</span></label>`;
     openModal(`
-      <div class="modal-head"><h3>编辑待办</h3><button class="modal-close" data-close-modal>${ic('x')}</button></div>
+      <div class="modal-head"><h3>${isSub ? '编辑子任务' : '编辑待办'}</h3><button class="modal-close" data-close-modal>${ic('x')}</button></div>
       <form id="taskEditForm" class="set-stack">
-        <div class="field"><label>待办内容</label><input class="inp" id="editTaskTitle" value="${esc(t.title)}" placeholder="要做什么？" autocomplete="off"></div>
-        <div class="form-grid">
-          <div class="field"><label>所属项目</label><select class="sel" id="editTaskProject">${projOpts}</select></div>
-          <div class="field"><label>截止日期</label><input class="inp" id="editTaskDue" type="date" value="${esc(t.dueAt || '')}"></div>
-        </div>
-        <label class="check-line"><input type="checkbox" id="editTaskPriority" ${t.priority ? 'checked' : ''}><span>设为优先（在今日待办里置顶显示）</span></label>
+        ${formBody}
         <div class="modal-actions">
           <button type="button" class="btn-outline" data-close-modal>取消</button>
           <button type="submit" class="btn-primary">保存修改</button>
@@ -1715,22 +1975,111 @@
         modal.querySelector('#taskEditForm').addEventListener('submit', (e) => {
           e.preventDefault();
           const title = modal.querySelector('#editTaskTitle').value.trim();
-          if (!title) { toast('待办内容不能为空', 'err'); modal.querySelector('#editTaskTitle').focus(); return; }
+          if (!title) { toast(isSub ? '子任务内容不能为空' : '待办内容不能为空', 'err'); modal.querySelector('#editTaskTitle').focus(); return; }
+          if (isSub) {
+            const changed = t.title !== title;
+            if (changed) { t.title = title; t.updatedAt = nowIso(); scheduleSave(); }
+            closeModal();
+            if (S.view === 'projects') renderProjects(); else if (S.view === 'today') renderToday(); else renderView();
+            toast(changed ? '子任务已修改' : '没有改动', changed ? 'ok' : '');
+            return;
+          }
           const projectId = modal.querySelector('#editTaskProject').value || '';
           const dueAt = modal.querySelector('#editTaskDue').value || '';
           const priority = modal.querySelector('#editTaskPriority').checked;
           const changed = t.title !== title || (t.projectId || '') !== projectId || (t.dueAt || '') !== dueAt || !!t.priority !== priority;
           t.title = title;
-          t.projectId = projectId || null;
+          t.projectId = projectId;
           t.dueAt = dueAt;
           t.priority = priority;
-          if (changed) { t.updatedAt = nowIso(); scheduleSave(); }
+          if (changed) {
+            const now = nowIso();
+            t.updatedAt = now;
+            childTasksOf(t.id).forEach((k) => {
+              k.projectId = projectId; k.dueAt = dueAt; k.priority = false; k.updatedAt = now;
+            });
+            scheduleSave();
+          }
           closeModal();
           if (S.view === 'projects') renderProjects(); else if (S.view === 'today') renderToday(); else renderView();
           toast(changed ? '待办已修改' : '没有改动', changed ? 'ok' : '');
         });
       }
     });
+  }
+
+  /* ===================== 今日疑难操作 ===================== */
+  function addIssueQuick() {
+    const input = $('#qiQuickInput'); if (!input) return;
+    const title = input.value.trim();
+    if (!title) { input.focus(); return; }
+    const now = nowIso();
+    const q = { id: uid('iss'), title, blocker: '', nextStep: '', done: false, date: todayISO(), createdAt: now, updatedAt: now, completedAt: '', convertedTaskId: '' };
+    S.ws.issues.unshift(q);
+    scheduleSave();
+    renderToday();
+    setTimeout(() => { const el = $('#qiQuickInput'); if (el) { el.focus(); el.scrollIntoView({ block: 'nearest' }); } }, 20);
+  }
+  function toggleIssue(id) {
+    const q = (S.ws.issues || []).find((x) => x.id === id); if (!q) return;
+    q.done = !q.done;
+    q.completedAt = q.done ? nowIso() : '';
+    q.updatedAt = nowIso();
+    if (S.issueEditId === id) S.issueEditId = null;
+    scheduleSave();
+    renderToday();
+  }
+  function startIssueEdit(id) {
+    if (!(S.ws.issues || []).find((x) => x.id === id)) return;
+    S.issueEditId = id;
+    renderToday();
+    setTimeout(() => { const el = $('#qiEditTitle'); if (el) { el.focus(); el.select(); } }, 20);
+  }
+  function cancelIssueEdit() {
+    if (!S.issueEditId) return;
+    S.issueEditId = null;
+    renderToday();
+  }
+  function saveIssueEdit(id) {
+    const q = (S.ws.issues || []).find((x) => x.id === id); if (!q) return;
+    const titleEl = $('#qiEditTitle'); if (!titleEl) return;
+    const title = titleEl.value.trim();
+    if (!title) { toast('疑难内容不能为空', 'err'); titleEl.focus(); return; }
+    const blocker = (($('#qiEditBlocker') || {}).value || '').trim();
+    const nextStep = (($('#qiEditNext') || {}).value || '').trim();
+    const changed = q.title !== title || (q.blocker || '') !== blocker || (q.nextStep || '') !== nextStep;
+    if (changed) { q.title = title; q.blocker = blocker; q.nextStep = nextStep; q.updatedAt = nowIso(); scheduleSave(); }
+    S.issueEditId = null;
+    renderToday();
+    if (changed) toast('已保存', 'ok');
+  }
+  function deleteIssue(id) {
+    const q = (S.ws.issues || []).find((x) => x.id === id); if (!q) return;
+    const linked = !!(q.convertedTaskId && findTask(q.convertedTaskId));
+    confirmDialog({
+      title: '删除疑难', message: `确定删除「${esc(q.title)}」吗？${linked ? '已经转成的待办会保留。' : ''}`, okText: '删除',
+      onOk() {
+        S.ws.issues = S.ws.issues.filter((x) => x.id !== id);
+        if (S.issueEditId === id) S.issueEditId = null;
+        scheduleSave(); renderToday(); toast('已删除');
+      }
+    });
+  }
+  function convertIssueToTask(id) {
+    const q = (S.ws.issues || []).find((x) => x.id === id); if (!q || q.done) return;
+    if (q.convertedTaskId && findTask(q.convertedTaskId)) { toast('这条已经转过待办了'); return; }
+    const now = nowIso();
+    const task = {
+      id: uid('t'), title: q.title, projectId: '', dueAt: todayISO(), done: false, priority: false,
+      parentId: '', sourceIssueId: q.id, createdAt: now, completedAt: '', updatedAt: now
+    };
+    S.ws.tasks.unshift(task);
+    if (!S.ws.ui.focusTaskId) S.ws.ui.focusTaskId = task.id;
+    q.done = true; q.completedAt = now; q.updatedAt = now; q.convertedTaskId = task.id;
+    if (S.issueEditId === id) S.issueEditId = null;
+    scheduleSave();
+    renderToday();
+    toast('已转成今日待办，原疑难标为已解决', 'ok');
   }
 
   /* ===================== 今日：快捷灵感与 AI 美化 ===================== */
@@ -1843,7 +2192,7 @@
 
     const p = selected;
     const prog = clamp(Number(p.progress) || 0, 0, 100);
-    const tasks = S.ws.tasks.filter((t) => t.projectId === p.id).sort((a, b) => {
+    const tasks = S.ws.tasks.filter((t) => t.projectId === p.id && !t.parentId).sort((a, b) => {
       const doneDiff = Number(a.done) - Number(b.done);
       if (doneDiff) return doneDiff;
       const pr = Number(!!b.priority) - Number(!!a.priority);
@@ -1853,13 +2202,45 @@
       if (ta !== tb) return ta - tb;
       return (parseDate(a.createdAt) || 0) - (parseDate(b.createdAt) || 0);
     });
-    const taskRows = tasks.map((t) => `<div class="pd-task ${t.done ? 'done' : ''}">
-        <button class="todo-check" data-action="toggle-task" data-id="${esc(t.id)}">${ic('check')}</button>
-        <span>${esc(t.title)}</span>
-        ${!t.done ? `<button class="pd-task-flag${t.priority ? ' active' : ''}" data-action="toggle-task-priority" data-id="${esc(t.id)}" title="${t.priority ? '取消优先' : '设为优先并置顶'}">${ic('flag')}</button>` : ''}
-        <span class="muted" style="flex:none;font-size:11.5px">${esc(t.dueAt ? dueInfo(t.dueAt).text : '')}</span>
-        <button class="pd-task-edit" data-action="edit-task" data-id="${esc(t.id)}" title="编辑待办">${ic('edit')}</button>
-      </div>`).join('');
+    const taskRows = tasks.map((t) => {
+      const stats = branchStats(t);
+      const openBranch = S.openBranches.has(t.id);
+      if (!stats.total && !openBranch) {
+        return `<div class="pd-task ${t.done ? 'done' : ''}">
+          <button class="todo-check" data-action="toggle-task" data-id="${esc(t.id)}">${ic('check')}</button>
+          <span>${esc(t.title)}</span>
+          <button class="pd-branch-add" data-action="focus-add-subtask" data-id="${esc(t.id)}" title="拆成子任务">${ic('plus')}</button>
+          ${!t.done ? `<button class="pd-task-flag${t.priority ? ' active' : ''}" data-action="toggle-task-priority" data-id="${esc(t.id)}" title="${t.priority ? '取消优先' : '设为优先并置顶'}">${ic('flag')}</button>` : ''}
+          <span class="muted pd-task-due" style="flex:none;font-size:11.5px">${esc(t.dueAt ? dueInfo(t.dueAt).text : '')}</span>
+          <button class="pd-task-edit" data-action="edit-task" data-id="${esc(t.id)}" title="编辑待办">${ic('edit')}</button>
+        </div>`;
+      }
+      const kidRows = stats.kids.map((k) => `<div class="pd-task pd-kid ${k.done ? 'done' : ''}">
+          <button class="todo-check" data-action="toggle-task" data-id="${esc(k.id)}" title="${k.done ? '标为未完成' : '完成'}">${ic('check')}</button>
+          <span class="pd-task-title">${esc(k.title)}</span>
+          <button class="pd-task-edit" data-action="edit-task" data-id="${esc(k.id)}" title="编辑子任务">${ic('edit')}</button>
+        </div>`).join('');
+      return `<div class="pd-branch ${openBranch ? 'is-open' : ''}">
+        <div class="pd-task pd-parent ${t.done ? 'done' : ''}">
+          <button class="todo-check" data-action="toggle-task" data-id="${esc(t.id)}" title="${t.done ? '取消整条分支' : '完成整条分支'}">${ic('check')}</button>
+          <button class="branch-toggle" data-action="toggle-branch" data-id="${esc(t.id)}" title="${openBranch ? '收起子任务' : '展开子任务'}">${ic('chevron-right')}</button>
+          <span class="pd-task-title">${esc(t.title)}</span>
+          <span class="pd-branch-progress ${stats.allDone ? 'done' : ''}" title="已完成 ${stats.done}/${stats.total} 个子任务"${stats.total ? '' : ' style="display:none"'}><span class="bp-bar"><i style="width:${stats.pct}%"></i></span>${stats.done}/${stats.total}</span>
+          <button class="pd-branch-add" data-action="focus-add-subtask" data-id="${esc(t.id)}" title="添加子任务">${ic('plus')}</button>
+          ${!t.done ? `<button class="pd-task-flag${t.priority ? ' active' : ''}" data-action="toggle-task-priority" data-id="${esc(t.id)}" title="${t.priority ? '取消优先' : '设为优先并置顶'}">${ic('flag')}</button>` : ''}
+          <span class="muted pd-task-due" style="flex:none;font-size:11.5px">${esc(t.dueAt ? dueInfo(t.dueAt).text : '')}</span>
+          <button class="pd-task-edit" data-action="edit-task" data-id="${esc(t.id)}" title="编辑待办">${ic('edit')}</button>
+        </div>
+        ${openBranch ? `<div class="pd-branch-children">
+          ${kidRows}
+          <div class="pd-kid-addrow">
+            <span class="plus">${ic('plus')}</span>
+            <input class="branch-add-input pd-kid-input" id="addChildInput-${esc(t.id)}" data-parent="${esc(t.id)}" placeholder="添加子任务，回车保存" autocomplete="off">
+            <kbd class="enter">Enter</kbd>
+          </div>
+        </div>` : ''}
+      </div>`;
+    }).join('');
 
     const detail = `<div class="wb-card project-detail">
       <button class="btn-sm-ghost mobile-back-btn" data-action="mobile-back-projects">${ic('chevron-left')}全部项目</button>
@@ -1945,7 +2326,7 @@
       newTask.addEventListener('keydown', (e) => {
         if (e.key !== 'Enter') return;
         const title = newTask.value.trim(); if (!title) return;
-        const t = { id: uid('t'), title, projectId: p.id, dueAt: todayISO(), done: false, priority: false, createdAt: nowIso(), completedAt: '', updatedAt: nowIso() };
+        const t = { id: uid('t'), title, projectId: p.id, dueAt: todayISO(), done: false, priority: false, parentId: '', sourceIssueId: '', createdAt: nowIso(), completedAt: '', updatedAt: nowIso() };
         S.ws.tasks.unshift(t);
         scheduleSave();
         renderProjects();
@@ -3196,6 +3577,15 @@
     if (open.length) open.slice(0, 10).forEach((t) => {
       const p = t.projectId ? findProject(t.projectId) : null;
       lines.push(`- ${t.title}${p ? '｜项目：' + p.name : ''}｜截止：${dueInfo(t.dueAt).text}${focus && t.id === focus.id ? '｜当前重点' : ''}${t.priority ? '｜优先' : ''}`);
+      const subs = childTasksOf(t.id);
+      if (subs.length) lines.push(`  · 子任务（${subs.filter((k) => k.done).length}/${subs.length}）：${subs.map((k) => (k.done ? '✓ ' : '□ ') + k.title).join('；')}`);
+    }); else lines.push('- （无）');
+    const openIssues = (ws.issues || []).filter((q) => !q.done)
+      .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')) || (parseDate(a.createdAt) || 0) - (parseDate(b.createdAt) || 0));
+    lines.push(`今日疑难（未解决 ${openIssues.length} 条）：`);
+    if (openIssues.length) openIssues.slice(0, 8).forEach((q) => {
+      const qd = issueDayLabel(q);
+      lines.push(`- ${q.title}${q.blocker ? '｜卡在：' + q.blocker : ''}${q.nextStep ? '｜下一步：' + q.nextStep : ''}${qd ? '｜' + qd : ''}`);
     }); else lines.push('- （无）');
     lines.push(`项目（${active.length} 个）：`);
     if (active.length) active.slice(0, 8).forEach((p) => {
@@ -3300,6 +3690,7 @@
           <div class="set-stack">
             <div class="field"><label>工作台名称</label>
               <div style="display:flex;gap:8px"><input class="inp" id="setName" value="${esc(wsName)}" placeholder="一人工作室"><button class="btn-primary" data-action="save-name" style="height:36px;flex:none">保存名称</button></div>
+              ${window.WB_STANDALONE ? '<span class="hint">这个名字用于电脑端工作台；手机端固定显示 WorkSpace。</span>' : ''}
             </div>
             <div class="field"><label>数据文件位置</label><div class="code-path" id="dataPath">${esc(cfg.dataPath || '')}</div>
               <span class="hint">所有内容都写在这一个 JSON 里；每次保存自动留本地快照（在 data/backups，最多 12 份）。</span></div>
@@ -3366,7 +3757,7 @@
                 ? `<div class="field"><label>同一 Wi-Fi 下，用手机浏览器打开</label>${cfg.lanUrls.map((u) => `<div class="lan-url-row"><div class="code-path">${esc(u)}</div><button class="btn-outline sm" data-action="copy-text" data-text="${esc(u)}">${ic('copy')}复制</button></div>`).join('')}<span class="hint">电脑上的工作台程序要保持运行，手机和电脑连接同一个 Wi-Fi；打开后就是手机版页面，和电脑共用同一份数据。</span></div>`
                 : `<div class="set-desc" style="color:var(--text2);line-height:1.8">已开启局域网监听，但暂时没找到局域网 IP，请检查电脑的网络连接。</div>`)
               : `<div class="set-desc" style="color:var(--text2);line-height:1.8">现在只允许这台电脑本机打开。要让手机访问，请关闭工作台后用带 <code>--lan</code> 的方式启动（双击桌面的「一人工作室工作台（手机访问）」快捷方式）；首次启动 Windows 防火墙弹窗时选「允许专用网络」。手机和电脑要在同一个 Wi-Fi，只在可信的家里 / 工作室网络使用。</div>`}
-            <div class="set-desc">手机版包含今日、日历、目标、项目、草稿箱、文案灵感、数据分析、工时、客户报价、素材库、归档、知夏和设置；桌面端布局保持不变。</div>
+            <div class="set-desc">手机版包含今日、日历、项目、草稿箱、文案灵感、数据分析、工时、客户报价、素材库、归档、知夏和设置；桌面端布局保持不变。</div>
           </div>
         </div>
       </div>`;
@@ -3420,7 +3811,7 @@
           if (hint) hint.innerHTML = 'Token 只保存在这台手机的浏览器里，不会写进仓库。建议只授权私有仓库的 <b>Contents: Read and write</b> 权限。';
         }
         const desc = card.querySelector('.set-desc');
-        if (desc) desc.innerHTML = `<b>同步范围：</b>待办、目标、项目、草稿、文案、发布记录、日历行程、工时、报价、素材记录和知夏对话；草稿 / 文案 / 发布记录里的照片随记录一起同步。素材库上传的大文件只存在电脑上，手机上只能看到记录。<br><b>冲突处理：</b>每条记录按更新时间合并，删除不会被另一台设备“复活”；拿不准的保留到手机本地冲突备份里，不静默丢内容。<br><b>离线与失败：</b>断网时照常写本机缓存，恢复后自动补传；同步失败会在右上角云图标显示状态。设备：${esc((S.config && S.config.device) || '手机独立版')} · v${esc((S.config && S.config.appVersion) || '1.0.0')}`;
+        if (desc) desc.innerHTML = `<b>同步范围：</b>待办（含子任务分支）、今日疑难、目标、项目、草稿、文案、发布记录、日历行程、工时、报价、素材记录和知夏对话；草稿 / 文案 / 发布记录里的照片随记录一起同步。素材库上传的大文件只存在电脑上，手机上只能看到记录。<br><b>冲突处理：</b>每条记录按更新时间合并，删除不会被另一台设备“复活”；拿不准的保留到手机本地冲突备份里，不静默丢内容。<br><b>离线与失败：</b>断网时照常写本机缓存，恢复后自动补传；同步失败会在右上角云图标显示状态。设备：${esc((S.config && S.config.device) || '手机独立版')} · v${esc((S.config && S.config.appVersion) || '1.0.0')}`;
       }
     });
   }
@@ -3526,7 +3917,6 @@
     const name = input.value.trim() || '一人工作室';
     S.ws.meta.workspaceName = name;
     scheduleSave(true);
-    $('#brandName').textContent = name;
     renderChrome();
     toast('名称已保存', 'ok');
   }
@@ -3595,13 +3985,13 @@
         toast('已载入示例数据，可在「设置」里清空', 'ok');
       } catch (e) { toast(e.message || '示例载入失败', 'err'); }
     };
-    const hasData = S.ws.tasks.length || S.ws.projects.length || S.ws.goals.length || S.ws.docs.length || S.ws.drafts.length || S.ws.analytics.length || S.ws.schedules.length;
+    const hasData = S.ws.tasks.length || S.ws.projects.length || S.ws.goals.length || S.ws.docs.length || S.ws.drafts.length || S.ws.analytics.length || S.ws.schedules.length || (S.ws.issues || []).length;
     if (hasData) confirmDialog({ title: '载入示例数据', message: '会覆盖当前工作台里的全部内容，确定吗？', okText: '覆盖并载入', onOk: doLoad });
     else doLoad();
   }
   function resetWorkspace() {
     confirmDialog({
-      title: '清空工作台', message: '待办、项目、目标、草稿、文案、发布记录、日历行程、工时、报价和素材记录都会被清空，且不能从页面撤销（本机素材文件夹里已上传的原文件会保留）。确定吗？', okText: '确认清空',
+      title: '清空工作台', message: '待办、疑难、项目、目标、草稿、文案、发布记录、日历行程、工时、报价和素材记录都会被清空，且不能从页面撤销（本机素材文件夹里已上传的原文件会保留）。确定吗？', okText: '确认清空',
       onOk() {
         const fresh = ensureWorkspace({});
         S.ws = fresh; S.selectedProjectId = null; S.selectedDocId = null; S.selectedDraftId = null;
@@ -3622,6 +4012,9 @@
       const p = t.projectId ? findProject(t.projectId) : null;
       entries.push({ group: '待办', icon: 'today', title: t.title, sub: [p && p.name, dueInfo(t.dueAt).text].filter(Boolean).join(' · '), action: () => { S.ws.ui.focusTaskId = t.id; scheduleSave(); go('today'); } });
     });
+    [...(S.ws.issues || [])].sort((a, b) => Number(a.done) - Number(b.done) || (parseDate(b.updatedAt) || 0) - (parseDate(a.updatedAt) || 0)).slice(0, 40).forEach((q) => {
+      entries.push({ group: '疑难', icon: 'flag', title: q.title, sub: [q.done ? '已解决' : '待解决', issueDayLabel(q), q.blocker ? '卡在 ' + q.blocker : ''].filter(Boolean).join(' · '), action: () => { if (S.view !== 'today') go('today'); else { S.issueEditId = null; renderToday(); } } });
+    });
     (S.ws.schedules || []).slice().sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')) || String(a.time || '99:99').localeCompare(String(b.time || '99:99'))).slice(0, 40).forEach((s) => entries.push({ group: '行程', icon: 'calendar', title: s.title, sub: [s.date, s.time || '全天', s.done ? '已完成' : ''].filter(Boolean).join(' · '), action: () => go('calendar', { date: s.date }) }));
     S.ws.projects.filter((p) => !p.archived).slice(0, 30).forEach((p) => entries.push({ group: '项目', icon: 'list', title: p.name, sub: [p.priority ? '优先' : '', p.stage, p.nextStep].filter(Boolean).join(' · ') || '未写下一步', action: () => go('projects', { projectId: p.id }) }));
     (S.ws.goals || []).slice(0, 40).forEach((g) => {
@@ -3639,7 +4032,7 @@
   function openSearch() {
     let entries = [];
     openModal(`
-      <div class="cmd-input-row">${ic('search')}<input id="cmdInput" placeholder="搜索待办、目标、行程、项目、草稿、文案、发布记录、报价、素材，或跳转页面…" autocomplete="off"><kbd>Esc</kbd></div>
+      <div class="cmd-input-row">${ic('search')}<input id="cmdInput" placeholder="搜索待办、疑难、目标、行程、项目、草稿、文案、发布记录、报价、素材，或跳转页面…" autocomplete="off"><kbd>Esc</kbd></div>
       <div class="cmd-results" id="cmdResults"></div>`, {
       cls: 'cmd-modal',
       onMount(modal) {
@@ -3648,7 +4041,7 @@
         const render = () => {
           const q = input.value.trim().toLowerCase();
           const all = searchEntries();
-          const filtered = q ? all.filter((e) => (e.title + ' ' + e.sub + ' ' + e.group).toLowerCase().includes(q)) : all.filter((e) => e.group === '页面' || ['待办', '行程', '项目', '目标', '草稿', '文案', '发布记录'].includes(e.group)).slice(0, 20);
+          const filtered = q ? all.filter((e) => (e.title + ' ' + e.sub + ' ' + e.group).toLowerCase().includes(q)) : all.filter((e) => e.group === '页面' || ['待办', '疑难', '行程', '项目', '目标', '草稿', '文案', '发布记录'].includes(e.group)).slice(0, 20);
           entries = filtered.slice(0, 40);
           if (!entries.length) { results.innerHTML = '<div class="cmd-empty">没有找到相关内容</div>'; return; }
           let html = ''; let lastGroup = '';
@@ -3698,6 +4091,16 @@
       case 'del-task': deleteTask(id); break;
       case 'focus-task': focusTask(id); break;
       case 'edit-task': openTaskEditModal(id); break;
+      case 'toggle-branch': if (id) { if (S.openBranches.has(id)) S.openBranches.delete(id); else S.openBranches.add(id); renderView(); } break;
+      case 'focus-add-subtask': if (id) { const wasOpen = S.openBranches.has(id); S.openBranches.add(id); if (!wasOpen) renderView(); setTimeout(() => { const inp = document.getElementById('addChildInput-' + id); if (inp) { inp.focus(); inp.scrollIntoView({ block: 'nearest' }); } }, wasOpen ? 0 : 30); } break;
+      case 'focus-issue-input': { const inp = $('#qiQuickInput'); if (inp) { inp.focus(); inp.scrollIntoView({ block: 'nearest' }); } else if (S.view !== 'today') { go('today'); setTimeout(() => { const el = $('#qiQuickInput'); if (el) el.focus(); }, 80); } break; }
+      case 'toggle-issue': toggleIssue(id); break;
+      case 'edit-issue': startIssueEdit(id); break;
+      case 'cancel-issue-edit': cancelIssueEdit(); break;
+      case 'save-issue-edit': saveIssueEdit(id); break;
+      case 'del-issue': deleteIssue(id); break;
+      case 'convert-issue': convertIssueToTask(id); break;
+      case 'toggle-issues-expand': S.issuesExpanded = !S.issuesExpanded; renderToday(); break;
       case 'toggle-project-priority': toggleProjectPriority(id); break;
       case 'add-draft-photos': { const ownerId = id || S.selectedDraftId; if (!findDraft(ownerId)) break; pickPhotos((photos) => appendPhotos('draft', ownerId, photos)); break; }
       case 'add-doc-photos': { const ownerId = id || S.selectedDocId; if (!findDoc(ownerId)) break; pickPhotos((photos) => appendPhotos('doc', ownerId, photos)); break; }
@@ -3893,12 +4296,16 @@
         const lb = document.getElementById('photoLightbox');
         if (lb && lb.classList.contains('open')) { lb.classList.remove('open'); return; }
         if ($('#modalRoot').children.length) closeModal();
+        else if (S.issueEditId) { S.issueEditId = null; renderToday(); }
         return;
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); if ($('#modalRoot').children.length) closeModal(); else openSearch(); return; }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); S.saveDirty = true; flushSave(); toast('已保存'); return; }
       if (e.key === 'Enter' && !e.isComposing) {
         if (t.id === 'addTaskTitle') { e.preventDefault(); addTaskFromToday(); }
+        else if (t.classList && t.classList.contains('branch-add-input')) { e.preventDefault(); if (!addSubtask(t.dataset.parent, t.value)) t.focus(); }
+        else if (t.id === 'qiQuickInput') { e.preventDefault(); addIssueQuick(); }
+        else if (t.classList && t.classList.contains('qi-edit-inp')) { e.preventDefault(); saveIssueEdit(t.dataset.issue); }
         else if (t.id === 'scheduleTitle') { e.preventDefault(); addSchedule(); }
         else if (t.id === 'quickInput') { e.preventDefault(); if (e.ctrlKey || e.metaKey || e.shiftKey) quickPolish(); else quickCapture(); }
         else if (t.id === 'chatDraft' && !e.shiftKey) { e.preventDefault(); sendChat(); }

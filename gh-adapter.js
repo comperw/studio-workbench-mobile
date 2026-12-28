@@ -1,4 +1,4 @@
-/* 一人工作室工作台 · 手机独立版 GitHub 适配层
+/* WorkSpace · 手机端 GitHub 适配层
  * 把原来发给电脑本地服务的 /api/* 请求，改成直接读写 GitHub 私有仓库里的 workspace.json。
  * 数据缓存在手机 IndexedDB，Token 只存在手机浏览器 localStorage，不会写进公开仓库。
  */
@@ -10,11 +10,11 @@
   const DEFAULT_REPO = 'comperw/WorkSpace';
   const DEFAULT_BRANCH = 'main';
   const DEFAULT_PATH = 'workspace.json';
-  const VERSION = '1.2.0';
-  const COLLECTION_KEYS = ['tasks', 'projects', 'docs', 'drafts', 'analytics', 'schedules', 'quotes', 'assets', 'goals'];
+  const VERSION = '1.3.1';
+  const COLLECTION_KEYS = ['tasks', 'projects', 'docs', 'drafts', 'analytics', 'schedules', 'quotes', 'assets', 'goals', 'issues'];
   const EMPTY_BASE = {
     schema: 1, meta: {}, ui: {}, tasks: [], projects: [], docs: [], drafts: [], analytics: [],
-    schedules: [], quotes: [], assets: [], goals: [], time: { running: null, sessions: [] }, ai: { messages: [] }
+    schedules: [], quotes: [], assets: [], goals: [], issues: [], time: { running: null, sessions: [] }, ai: { messages: [] }
   };
 
   const origFetch = window.fetch ? window.fetch.bind(window) : null;
@@ -124,6 +124,7 @@
     return prefix + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   }
   function nowIso() { return new Date().toISOString(); }
+  function todayLocal() { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
 
   function normalizeWorkspace(input) {
     if (!input || typeof input !== 'object' || input.schema !== 1) throw new Error('这不是工作台数据文件（schema 不是 1）');
@@ -135,11 +136,74 @@
     if (ws.time.running === undefined) ws.time.running = null;
     ws.ai = Object.assign({ messages: [] }, ws.ai || {});
     if (!Array.isArray(ws.ai.messages)) ws.ai.messages = [];
-    ['tasks', 'projects', 'docs', 'drafts', 'analytics', 'schedules', 'quotes', 'assets', 'goals'].forEach((k) => {
+    ['tasks', 'projects', 'docs', 'drafts', 'analytics', 'schedules', 'quotes', 'assets', 'goals', 'issues'].forEach((k) => {
       if (!Array.isArray(ws[k])) ws[k] = [];
     });
-    ws.tasks.forEach((t) => { if (t && typeof t === 'object') t.priority = !!t.priority; });
     ws.projects.forEach((p) => { if (p && typeof p === 'object') p.priority = !!p.priority; });
+    // 待办：一层子任务，子任务继承父项项目与截止日期，父项跟随子项自动完成
+    const cleanTasks = [];
+    ws.tasks.forEach((t) => {
+      if (!t || typeof t !== 'object') return;
+      t.priority = !!t.priority;
+      t.projectId = String(t.projectId || '');
+      t.dueAt = String(t.dueAt || '');
+      t.done = !!t.done;
+      t.completedAt = t.done ? String(t.completedAt || '') : '';
+      t.parentId = String(t.parentId || '').trim();
+      t.sourceIssueId = String(t.sourceIssueId || '').trim();
+      cleanTasks.push(t);
+    });
+    const byTaskId = new Map();
+    cleanTasks.forEach((t) => { if (t.id) byTaskId.set(String(t.id), t); });
+    cleanTasks.forEach((t) => {
+      const pid = t.parentId || '';
+      if (!pid) return;
+      const parent = byTaskId.get(pid);
+      if (!parent || parent === t || parent.parentId) t.parentId = '';
+    });
+    const kidsByParent = new Map();
+    cleanTasks.forEach((t) => {
+      const pid = t.parentId || '';
+      if (!pid) return;
+      const parent = byTaskId.get(pid);
+      t.projectId = String(parent.projectId || '');
+      t.dueAt = String(parent.dueAt || '');
+      t.priority = false;
+      if (!kidsByParent.has(pid)) kidsByParent.set(pid, []);
+      kidsByParent.get(pid).push(t);
+    });
+    kidsByParent.forEach((kids, pid) => {
+      const parent = byTaskId.get(pid);
+      const allDone = kids.length > 0 && kids.every((k) => k.done);
+      if (allDone && !parent.done) {
+        parent.done = true;
+        parent.completedAt = parent.completedAt || nowIso();
+      } else if (!allDone && parent.done) {
+        parent.done = false;
+        parent.completedAt = '';
+      }
+    });
+    ws.tasks = cleanTasks;
+    // 今日疑难：去空标题、补日期与完成时间、保留转待办关联
+    const todayStr = todayLocal();
+    ws.issues = ws.issues.filter((q) => q && typeof q === 'object' && String(q.title || '').trim()).map((q) => {
+      const done = !!q.done;
+      const createdAt = String(q.createdAt || nowIso());
+      const updatedAt = String(q.updatedAt || createdAt);
+      const completedAt = done ? String(q.completedAt || updatedAt) : '';
+      return Object.assign({}, q, {
+        id: String(q.id || uid('iss')),
+        title: String(q.title || '').trim(),
+        blocker: String(q.blocker || '').trim(),
+        nextStep: String(q.nextStep || '').trim(),
+        done,
+        date: String(q.date || '').slice(0, 10) || todayStr,
+        createdAt,
+        updatedAt,
+        completedAt,
+        convertedTaskId: String(q.convertedTaskId || '').trim()
+      });
+    });
     ['docs', 'drafts', 'analytics'].forEach((k) => {
       ws[k].forEach((rec) => { if (rec && typeof rec === 'object' && !Array.isArray(rec.photos)) rec.photos = []; });
     });
@@ -178,6 +242,7 @@
       quotes: w.quotes || [],
       assets: w.assets || [],
       goals: w.goals || [],
+      issues: w.issues || [],
       running: (w.time || {}).running,
       sessions: (w.time || {}).sessions || [],
       messages: (w.ai || {}).messages || []
@@ -663,7 +728,7 @@
       const existing = String(cfg.token || '').trim();
       root.innerHTML = `<div class="gh-setup-mask">
         <div class="gh-setup-card">
-          <div class="gh-setup-brand"><div class="logo"><svg viewBox="0 0 24 24"><path d="M5 16.5 12 5l7 11.5"/><path d="M8.5 17h7"/></svg></div><div><b>一人工作室</b><span>手机独立版</span></div></div>
+          <div class="gh-setup-brand"><div class="logo"><svg viewBox="0 0 24 24"><path d="M5 16.5 12 5l7 11.5"/><path d="M8.5 17h7"/></svg></div><div><b>WorkSpace</b><span>手机端</span></div></div>
           <h2>连接你的 GitHub 仓库</h2>
           <p class="gh-setup-lead">手机直接读写私有仓库里的工作台数据，不用和电脑连同一个 Wi-Fi，电脑关机也能用。</p>
           <div class="gh-setup-steps">

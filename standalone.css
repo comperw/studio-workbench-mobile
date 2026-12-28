@@ -1,4 +1,4 @@
-/* 一人工作室工作台 · 手机独立版专属样式 */
+/* WorkSpace · 手机端专属样式 */
 body.standalone [data-action="upload-asset"],
 body.standalone [data-action="reveal-asset-dir"] { display: none !important; }
 
