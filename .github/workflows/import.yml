@@ -28,11 +28,12 @@ jobs:
       - name: Download site package
         run: |
           curl -fsSL "https://aka.doubaocdn.com/s/SVVtPvHQAD" -o /tmp/site.zip
-          rm -rf /tmp/site .site-staging _site
+          rm -rf /tmp/site _site
           mkdir -p /tmp/site
           unzip -q /tmp/site.zip -d /tmp/site
           src=/tmp/site/mobile-pwa
           test -f "$src/index.html"
+          rm -rf "$src/.github"
           cp -r "$src"/. .
           ls -la
 
