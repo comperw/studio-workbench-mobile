@@ -13,6 +13,7 @@
     copy: { title: '文案灵感', desc: '按项目归档 · 可与草稿箱互转' },
     analytics: { title: '数据分析', desc: '记录各平台已发布内容的表现，和文案灵感对得上' },
     time: { title: '工时', desc: '专注计时与本周工时记录' },
+    goals: { title: '目标', desc: '年度定方向，季度拆阶段，月度排重点，周目标落到下一步' },
     quotes: { title: '客户报价', desc: '把报价和状态放在一个地方' },
     assets: { title: '素材库', desc: '上传本地图片、视频和文件，或记下常用素材的位置' },
     archive: { title: '归档', desc: '做完或暂停的项目都收在这里' },
@@ -23,6 +24,14 @@
   const PLATFORMS = ['抖音', '小红书', '视频号', 'B站', '快手', '公众号', '其他'];
   const PLATFORM_COLORS = { '抖音': '#111827', '小红书': '#E11D48', '视频号': '#16A34A', 'B站': '#0EA5E9', '快手': '#EA580C', '公众号': '#059669', '其他': '#64748B' };
   const ACCOUNT_UNSET = '__unset__';
+  const APP_BUILT = '1.9.0';
+  const GOAL_LEVELS = [
+    { key: 'year', label: '年度目标', short: '年度', desc: '年度目标', color: '#0284C7' },
+    { key: 'quarter', label: '季度目标', short: '季度', desc: '季度目标', color: '#7C3AED' },
+    { key: 'month', label: '月度目标', short: '月度', desc: '月度目标', color: '#0D9488' },
+    { key: 'week', label: '周目标', short: '本周', desc: '周目标', color: '#D97706' }
+  ];
+  const GOAL_LEVEL_MAP = { year: GOAL_LEVELS[0], quarter: GOAL_LEVELS[1], month: GOAL_LEVELS[2], week: GOAL_LEVELS[3] };
 
   const S = {
     ws: null,
@@ -40,6 +49,9 @@
     copyFilter: 'all',
     draftProjectFilter: 'all',
     docProjectFilter: 'all',
+    homeGoalLevel: 'week',
+    goalLevel: 'week',
+    goalPeriods: { year: '', quarter: '', month: '', week: '' },
     todoAddOpen: false,
     chatBusy: false,
     chatDraft: '',
@@ -155,6 +167,7 @@
     ws.ui = Object.assign({ focusTaskId: null }, ws.ui || {});
     ws.tasks = Array.isArray(ws.tasks) ? ws.tasks.map((t) => Object.assign({ priority: false }, t)) : [];
     ws.projects = Array.isArray(ws.projects) ? ws.projects.map((p) => Object.assign({ priority: false }, p)) : [];
+    ws.goals = Array.isArray(ws.goals) ? ws.goals.map(normalizeGoal).filter(Boolean) : [];
     ws.docs = Array.isArray(ws.docs) ? ws.docs.map((d) => Object.assign({ history: [], photos: [], projectId: '' }, d)) : [];
     ws.docs.forEach((d) => { if (!Array.isArray(d.photos)) d.photos = []; if (!d.projectId) d.projectId = ''; });
     ws.drafts = Array.isArray(ws.drafts) ? ws.drafts.map((d) => Object.assign({ photos: [], projectId: '' }, d)) : [];
@@ -370,6 +383,203 @@
     }).join('');
   }
 
+  /* ===================== 目标：周期、进度与统计 ===================== */
+  const GOAL_LEVEL_ORDER = { week: 0, month: 1, quarter: 2, year: 3 };
+
+  function goalPeriodKey(level, date = new Date()) {
+    const d = (date instanceof Date) ? date : (parseDate(date) || new Date());
+    const y = d.getFullYear(), m = d.getMonth() + 1;
+    if (level === 'year') return String(y);
+    if (level === 'quarter') return `${y}-Q${Math.floor((m - 1) / 3) + 1}`;
+    if (level === 'month') return `${y}-${pad2(m)}`;
+    const s = new Date(y, d.getMonth(), d.getDate());
+    s.setDate(s.getDate() - ((s.getDay() + 6) % 7));
+    return todayISO(s);
+  }
+
+  function goalPeriodInfo(level, key) {
+    const now = new Date();
+    const curKey = goalPeriodKey(level, now);
+    const safeKey = key || curKey;
+    const isCurrent = safeKey === curKey;
+    let start, end, label, heading, shortLabel;
+    if (level === 'year') {
+      const y = Number(safeKey) || now.getFullYear();
+      start = new Date(y, 0, 1); end = new Date(y, 11, 31);
+      label = `${y} 年`; heading = `${y} 年度目标`; shortLabel = `${y} 年`;
+    } else if (level === 'quarter') {
+      const mt = /^(\d{4})-Q([1-4])$/.exec(safeKey) || /^(\d{4})-Q([1-4])$/.exec(curKey);
+      const y = Number(mt[1]), q = Number(mt[2]);
+      start = new Date(y, (q - 1) * 3, 1); end = new Date(y, q * 3, 0);
+      label = `${y} 年 Q${q} · ${(q - 1) * 3 + 1}–${q * 3} 月`; heading = `${y} Q${q} 季度目标`; shortLabel = `${y} Q${q}`;
+    } else if (level === 'month') {
+      const mt = /^(\d{4})-(\d{2})$/.exec(safeKey) || /^(\d{4})-(\d{2})$/.exec(curKey);
+      const y = Number(mt[1]), m = Number(mt[2]);
+      start = new Date(y, m - 1, 1); end = new Date(y, m, 0);
+      label = `${y} 年 ${m} 月`; heading = `${y} 年 ${m} 月目标`; shortLabel = `${y} 年 ${m} 月`;
+    } else {
+      start = parseDate(safeKey) || parseDate(curKey) || now;
+      start = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+      end = new Date(start); end.setDate(start.getDate() + 6);
+      const rl = `${start.getMonth() + 1}.${start.getDate()}–${end.getMonth() + 1}.${end.getDate()}`;
+      label = `${start.getFullYear()} 年 ${start.getMonth() + 1} 月 ${start.getDate()} 日那周`;
+      const today0 = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      const curStart = parseDate(curKey) || today0;
+      const weekDiff = Math.round((start - new Date(curStart.getFullYear(), curStart.getMonth(), curStart.getDate())) / 604800000);
+      const rel = isCurrent ? '本周' : weekDiff === -1 ? '上周' : weekDiff === 1 ? '下周' : weekDiff < 0 ? `${Math.abs(weekDiff)} 周前` : `${weekDiff} 周后`;
+      heading = `${rel} · ${rl}`; shortLabel = `${rel} · ${rl}`;
+    }
+    return { key: safeKey, level, isCurrent, start, end, startISO: todayISO(start), endISO: todayISO(end), label, heading, shortLabel };
+  }
+
+  function goalPeriodOptions(level, selectedKey) {
+    const now = new Date();
+    const keys = [];
+    const add = (k) => { if (k && !keys.includes(k)) keys.push(k); };
+    if (level === 'year') {
+      for (let i = -2; i <= 2; i++) add(String(now.getFullYear() + i));
+    } else if (level === 'quarter') {
+      const base = new Date(now.getFullYear(), Math.floor(now.getMonth() / 3) * 3, 1);
+      for (let i = -3; i <= 3; i++) {
+        const d = new Date(base.getFullYear(), base.getMonth() + i * 3, 1);
+        add(`${d.getFullYear()}-Q${Math.floor(d.getMonth() / 3) + 1}`);
+      }
+    } else if (level === 'month') {
+      for (let i = -6; i <= 6; i++) {
+        const d = new Date(now.getFullYear(), now.getMonth() + i, 1);
+        add(`${d.getFullYear()}-${pad2(d.getMonth() + 1)}`);
+      }
+    } else {
+      const base = parseDate(goalPeriodKey('week', now)) || now;
+      for (let i = -6; i <= 6; i++) {
+        const d = new Date(base.getFullYear(), base.getMonth(), base.getDate() + i * 7);
+        add(goalPeriodKey('week', d));
+      }
+    }
+    add(selectedKey);
+    add(goalPeriodKey(level, now));
+    return keys.sort((a, b) => goalPeriodInfo(level, a).start - goalPeriodInfo(level, b).start)
+      .map((k) => ({ key: k, info: goalPeriodInfo(level, k) }));
+  }
+
+  function shiftGoalPeriod(level, key, delta) {
+    const info = goalPeriodInfo(level, key);
+    if (level === 'year') return String(info.start.getFullYear() + delta);
+    if (level === 'quarter') {
+      const d = new Date(info.start.getFullYear(), info.start.getMonth() + delta * 3, 1);
+      return `${d.getFullYear()}-Q${Math.floor(d.getMonth() / 3) + 1}`;
+    }
+    if (level === 'month') {
+      const d = new Date(info.start.getFullYear(), info.start.getMonth() + delta, 1);
+      return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`;
+    }
+    const d = new Date(info.start); d.setDate(d.getDate() + delta * 7);
+    return todayISO(d);
+  }
+
+  function currentGoalPeriod(level) { return goalPeriodKey(level, new Date()); }
+  function viewGoalPeriod(level) { return (S.goalPeriods && S.goalPeriods[level]) || currentGoalPeriod(level); }
+
+  function normalizeGoal(g) {
+    if (!g || typeof g !== 'object') return null;
+    const level = GOAL_LEVEL_MAP[g.level] ? g.level : 'month';
+    const krs = (Array.isArray(g.keyResults) ? g.keyResults : []).filter((k) => k && typeof k === 'object').map((k) => {
+      const target = Math.max(1, Math.round(Number(k.target) || 1));
+      const current = Math.min(target, Math.max(0, Math.round(Number(k.current) || 0)));
+      return { id: k.id || uid('kr'), title: String(k.title || '').trim(), target, current, createdAt: k.createdAt || nowIso(), updatedAt: k.updatedAt || nowIso() };
+    }).filter((k) => k.title);
+    const goal = Object.assign({ id: uid('gl'), level, period: '', title: '', note: '', projectId: '', progress: 0, status: 'active', keyResults: [], createdAt: nowIso(), updatedAt: nowIso(), completedAt: '' }, g);
+    goal.id = String(goal.id || uid('gl'));
+    goal.level = level;
+    goal.keyResults = krs;
+    goal.period = String(g.period || goalPeriodKey(level, parseDate(g.completedAt) || new Date()));
+    goal.title = String(goal.title || '').trim();
+    goal.note = String(goal.note || '').trim();
+    goal.projectId = String(goal.projectId || '');
+    if (!goal.createdAt) goal.createdAt = nowIso();
+    if (!goal.updatedAt) goal.updatedAt = nowIso();
+    return goal;
+  }
+
+  function findGoal(id) { return S.ws.goals.find((g) => g.id === id) || null; }
+  function goalKrDone(k) { return Number(k.current) >= Math.max(1, Number(k.target) || 1); }
+  function goalKrDoneCount(g) { return g.keyResults.filter(goalKrDone).length; }
+  function goalProgressValue(g) {
+    if (g.keyResults && g.keyResults.length) {
+      let total = 0, cur = 0;
+      g.keyResults.forEach((k) => {
+        const t = Math.max(1, Number(k.target) || 1);
+        total += t; cur += Math.min(t, Math.max(0, Number(k.current) || 0));
+      });
+      return total ? Math.round(cur / total * 100) : 0;
+    }
+    return clamp(Math.round(Number(g.progress) || 0), 0, 100);
+  }
+  function recalcGoal(g) {
+    g.keyResults = Array.isArray(g.keyResults) ? g.keyResults : [];
+    g.progress = goalProgressValue(g);
+    const done = g.keyResults.length ? g.keyResults.every(goalKrDone) : g.progress >= 100;
+    if (done) { g.status = 'done'; if (!g.completedAt) g.completedAt = nowIso(); }
+    else { g.status = 'active'; g.completedAt = ''; }
+    g.updatedAt = nowIso();
+    return g;
+  }
+  function goalsFor(level, period) { return S.ws.goals.filter((g) => g.level === level && g.period === period); }
+  function sortedGoals(list) {
+    return [...list].sort((a, b) => {
+      const d = (a.status === 'done' ? 1 : 0) - (b.status === 'done' ? 1 : 0);
+      if (d) return d;
+      const ea = goalPeriodInfo(a.level, a.period).end - goalPeriodInfo(b.level, b.period).end;
+      if (ea) return ea;
+      return (parseDate(a.createdAt) || 0) - (parseDate(b.createdAt) || 0);
+    });
+  }
+  function goalSummary(level, period) {
+    const items = goalsFor(level, period);
+    const done = items.filter((g) => g.status === 'done').length;
+    const avg = items.length ? Math.round(items.reduce((s, g) => s + goalProgressValue(g), 0) / items.length) : 0;
+    let krDone = 0, krTotal = 0;
+    items.forEach((g) => g.keyResults.forEach((k) => { krTotal++; if (goalKrDone(k)) krDone++; }));
+    return { items, count: items.length, done, active: items.length - done, avg, krDone, krTotal };
+  }
+  function goalNextStep(g) {
+    const pending = g.keyResults.find((k) => !goalKrDone(k));
+    if (pending) return pending.title;
+    if (g.keyResults.length) return '关键结果已全部完成';
+    if (g.note) return g.note;
+    return '点编辑补充关键结果';
+  }
+  function goalDueInfo(g) {
+    const end = goalPeriodInfo(g.level, g.period).end;
+    const diff = dayDiff(end, new Date());
+    if (diff < 0) return { text: `已截止`, long: `已截止 ${todayISO(end)} · 逾期 ${-diff} 天`, diff, overdue: true };
+    if (diff === 0) return { text: '今天截止', long: `今天截止 · ${todayISO(end)}`, diff, overdue: false };
+    return { text: `${diff} 天后`, long: `截止 ${todayISO(end)} · 还剩 ${diff} 天`, diff, overdue: false };
+  }
+  function goalOverlapsCurrentWeek(g) {
+    const info = goalPeriodInfo(g.level, g.period);
+    const wk = goalPeriodInfo('week', goalPeriodKey('week', new Date()));
+    return info.start.getTime() <= wk.end.getTime() && info.end.getTime() >= wk.start.getTime();
+  }
+  function weekFocusItems(limit = 4) {
+    const out = [];
+    const active = S.ws.goals.filter((g) => g.status !== 'done' && goalOverlapsCurrentWeek(g));
+    active.sort((a, b) => (GOAL_LEVEL_ORDER[a.level] - GOAL_LEVEL_ORDER[b.level]) || (goalPeriodInfo(a.level, a.period).end - goalPeriodInfo(b.level, b.period).end) || ((parseDate(a.createdAt) || 0) - (parseDate(b.createdAt) || 0)));
+    active.forEach((g) => {
+      (g.keyResults || []).forEach((k) => { if (!goalKrDone(k) && out.length < limit) out.push({ goal: g, kr: k }); });
+    });
+    return out;
+  }
+  function activeGoalsByDeadline() {
+    return S.ws.goals.filter((g) => g.status !== 'done')
+      .sort((a, b) => goalPeriodInfo(a.level, a.period).end - goalPeriodInfo(b.level, b.period).end || (GOAL_LEVEL_ORDER[a.level] - GOAL_LEVEL_ORDER[b.level]));
+  }
+  function refreshGoalViews() {
+    if (S.view === 'goals') renderGoals();
+    else if (S.view === 'today') renderToday();
+    else renderView();
+  }
+
   /* ===================== 保存与同步状态 ===================== */
   function fmtSyncTime(v) {
     const d = parseDate(v); if (!d) return '';
@@ -581,7 +791,7 @@
   /* ===================== 页面外壳 ===================== */
   function mobileTabFor(view) {
     if (view === 'drafts' || view === 'copy' || view === 'analytics') return 'content';
-    if (['time', 'quotes', 'assets', 'archive', 'zhixia', 'settings'].includes(view)) return 'more';
+    if (['goals', 'time', 'quotes', 'assets', 'archive', 'zhixia', 'settings'].includes(view)) return 'more';
     return view;
   }
   function closeMobileSheet() {
@@ -619,6 +829,7 @@
     } else if (kind === 'more') {
       const sync = mobileSyncInfo();
       const items = [
+        ['goals', 'target', '目标', '年度 / 季度 / 月度 / 周目标'],
         ['time', 'clock', '工时', '专注与本周记录'],
         ['quotes', 'wallet', '客户报价', '报价与跟进状态'],
         ['assets', 'folder', '素材库', window.WB_STANDALONE ? '素材路径与网址' : '本地上传与预览'],
@@ -663,6 +874,7 @@
     if (viewEl) viewEl.classList.remove('mobile-detail-view');
     if (S.view === 'today') return renderToday();
     if (S.view === 'calendar') return renderCalendar();
+    if (S.view === 'goals') return renderGoals();
     if (S.view === 'projects') return renderProjects();
     if (S.view === 'drafts') return renderDrafts();
     if (S.view === 'copy') return renderCopy();
@@ -848,6 +1060,45 @@
     });
   }
 
+  /* ===================== 今日：我的目标条 ===================== */
+  function homeGoalsHtml() {
+    const level = GOAL_LEVEL_MAP[S.homeGoalLevel] ? S.homeGoalLevel : 'week';
+    const meta = GOAL_LEVEL_MAP[level];
+    const period = currentGoalPeriod(level);
+    const info = goalPeriodInfo(level, period);
+    const items = sortedGoals(goalsFor(level, period));
+    const shown = items.slice(0, 3);
+    const tabs = GOAL_LEVELS.map((l) => {
+      const n = goalsFor(l.key, currentGoalPeriod(l.key)).length;
+      return `<button class="home-goal-tab${l.key === level ? ' active' : ''}" data-action="home-goal-level" data-level="${l.key}">${l.short}<b>${n}</b></button>`;
+    }).join('');
+    const cards = shown.map((g, idx) => {
+      const pct = goalProgressValue(g);
+      const done = g.status === 'done';
+      const kn = g.keyResults.length;
+      const krMeta = kn ? `${goalKrDoneCount(g)}/${kn} 关键结果` : '手动进度';
+      return `<button class="home-goal-card${idx === 0 && !done ? ' focus' : ''}${done ? ' done' : ''}" data-action="edit-goal" data-id="${esc(g.id)}" title="编辑目标：${esc(g.title)}">
+        <div class="hgc-top">
+          <span class="hgc-title"><i class="hgc-ico">${ic(done ? 'check' : 'flag')}</i><span>${esc(g.title)}</span></span>
+          <span class="hgc-pct">${pct}%</span>
+        </div>
+        <div class="hgc-bar"><i style="width:${pct}%"></i></div>
+        <div class="hgc-meta"><span class="hgc-kr">${krMeta}</span><span class="hgc-dot">·</span><span class="hgc-next">下一步：${esc(goalNextStep(g))}</span></div>
+      </button>`;
+    }).join('');
+    const empty = `<div class="home-goals-empty">
+        <span>${info.isCurrent ? '这一期' : ''}还没有${meta.label}${level === 'week' ? '' : '，先写下一个方向'}</span>
+        <button class="btn-outline sm" data-action="new-goal" data-level="${level}">${ic('plus')}新建${meta.label}</button>
+      </div>`;
+    return `<section class="wb-card home-goals">
+      <div class="home-goals-head">
+        <div class="hg-title-wrap"><h3>我的目标</h3><div class="home-goal-tabs">${tabs}</div></div>
+        <div class="hg-right"><span class="hg-period">${ic('calendar')}${esc(info.shortLabel)}</span><button class="link-btn" data-action="nav-goals" data-level="${level}">全部目标${ic('arrow')}</button></div>
+      </div>
+      ${shown.length ? `<div class="home-goal-grid">${cards}</div>${items.length > 3 ? `<button class="home-goals-more" data-action="nav-goals" data-level="${level}">还有 ${items.length - 3} 个${esc(meta.label)}，查看全部${ic('arrow')}</button>` : ''}` : empty}
+    </section>`;
+  }
+
   /* ===================== 今日 ===================== */
   function renderToday() {
     renderChrome();
@@ -981,6 +1232,8 @@
         <div class="hero-actions">${heroActions}</div>
       </section>
 
+      ${homeGoalsHtml()}
+
       <section class="row row1">
         <div class="wb-card todo-card today-todo-card">
           <div class="card-head">
@@ -1058,6 +1311,332 @@
         </div>
       </section>`;
     refreshTimerUI();
+  }
+
+  /* ===================== 目标 ===================== */
+  function goalDueShort(g) {
+    const end = goalPeriodInfo(g.level, g.period).end;
+    const diff = dayDiff(end, new Date());
+    if (diff < 0) return '已截止';
+    if (diff === 0) return '今天';
+    if (diff <= 6) return weekdayName(end);
+    return `${diff} 天后`;
+  }
+  function goalKrRowsHtml(g) {
+    return g.keyResults.map((k) => {
+      const done = goalKrDone(k);
+      const target = Math.max(1, Number(k.target) || 1);
+      const cur = Math.min(target, Math.max(0, Number(k.current) || 0));
+      return `<div class="goal-kr${done ? ' done' : ''}">
+        <button class="goal-kr-check" data-action="goal-kr-toggle" data-goal="${esc(g.id)}" data-kr="${esc(k.id)}" title="${done ? '标为未完成' : '标为完成'}">${ic('check')}</button>
+        <span class="goal-kr-title">${esc(k.title)}</span>
+        ${target > 1
+          ? `<span class="kr-stepper"><button data-action="goal-kr-dec" data-goal="${esc(g.id)}" data-kr="${esc(k.id)}" title="减 1">−</button><b>${cur}/${target}</b><button data-action="goal-kr-inc" data-goal="${esc(g.id)}" data-kr="${esc(k.id)}" title="加 1">+</button></span>`
+          : `<span class="kr-ratio${done ? ' done' : ''}">${cur}/${target}</span>`}
+      </div>`;
+    }).join('');
+  }
+  function goalCardHtml(g, idx) {
+    const pct = goalProgressValue(g);
+    const done = g.status === 'done';
+    const lvl = GOAL_LEVEL_MAP[g.level] || GOAL_LEVEL_MAP.month;
+    const due = goalDueInfo(g);
+    const proj = g.projectId ? findProject(g.projectId) : null;
+    const kn = g.keyResults.length;
+    const allKrDone = kn > 0 && goalKrDoneCount(g) === kn;
+    return `<article class="wb-card goal-card${idx === 0 && !done ? ' focus' : ''}${done ? ' done' : ''}" data-goal-card="${esc(g.id)}">
+      <div class="goal-card-head">
+        <div class="goal-card-main">
+          <div class="goal-badges">${idx === 0 && !done ? '<span class="goal-badge star">当前重点</span>' : ''}<span class="goal-badge status${done ? ' done' : ''}">${done ? '已完成' : '进行中'}</span><span class="goal-badge lvl lvl-${g.level}">${lvl.label}</span></div>
+          <h3 class="goal-card-title">${esc(g.title)}</h3>
+          ${g.note ? `<p class="goal-card-note">${esc(g.note)}</p>` : ''}
+        </div>
+        <div class="goal-card-right">
+          <div class="goal-card-right-top"><span class="goal-pct">${pct}%</span><button class="goal-edit-btn" data-action="edit-goal" data-id="${esc(g.id)}" title="编辑目标">${ic('edit')}</button></div>
+          <div class="goal-kr-meta">${kn ? `${goalKrDoneCount(g)}/${kn} 关键结果` : '手动进度'}</div>
+        </div>
+      </div>
+      <div class="goal-progress-row">
+        <div class="goal-bar"><i style="width:${pct}%"></i></div>
+        <div class="goal-progress-meta"><span class="${due.overdue ? 'overdue' : ''}">${esc(due.long)}</span><span class="goal-meta-dot">·</span>${proj ? `<button class="goal-proj-link" data-action="open-project" data-id="${esc(proj.id)}">${ic('folder')}${esc(proj.name)}</button>` : '<span>未关联项目</span>'}</div>
+      </div>
+      ${kn ? `<div class="goal-kr-list">${goalKrRowsHtml(g)}</div>` : `<div class="goal-manual-row"><span class="goal-manual-label">拖动调整进度</span><input type="range" min="0" max="100" step="5" value="${pct}" data-goal-range="${esc(g.id)}" aria-label="目标进度"><span class="goal-manual-tip">添加关键结果后会自动计算进度</span></div>`}
+      <div class="goal-card-foot">
+        <span class="goal-next-step">${ic('flag')}下一步：${esc(allKrDone ? '已完成，可以复盘总结' : goalNextStep(g))}</span>
+        <button class="btn-sm-ghost goal-del-btn" data-action="del-goal" data-id="${esc(g.id)}">${ic('trash')}删除</button>
+      </div>
+    </article>`;
+  }
+  function quickGoalHtml() {
+    const defLevel = GOAL_LEVEL_MAP[S.goalLevel] ? S.goalLevel : 'week';
+    const opts = GOAL_LEVELS.map((l) => {
+      const per = l.key === defLevel ? viewGoalPeriod(l.key) : currentGoalPeriod(l.key);
+      return `<option value="${l.key}"${l.key === defLevel ? ' selected' : ''}>${l.label} · ${esc(goalPeriodInfo(l.key, per).shortLabel)}</option>`;
+    }).join('');
+    const projs = [...S.ws.projects].filter((p) => !p.archived)
+      .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'zh'))
+      .map((p) => `<option value="${esc(p.id)}">${esc(p.name || '未命名项目')}</option>`).join('');
+    return `<div class="goal-quick">
+      <input class="inp" id="quickGoalTitle" placeholder="想达成什么？例如：本周发布 3 条作品" autocomplete="off">
+      <div class="goal-quick-row">
+        <select class="sel" id="quickGoalLevel" aria-label="目标层级">${opts}</select>
+        <select class="sel" id="quickGoalProject" aria-label="关联项目"><option value="">不关联项目</option>${projs}</select>
+      </div>
+      <button class="btn-primary goal-quick-btn" data-action="quick-add-goal">${ic('plus')}添加目标</button>
+      <div class="goal-quick-hint" id="goalQuickHint">${ic('flag')}目标分年度 / 季度 / 月度 / 周 · 按关键结果自动算进度</div>
+    </div>`;
+  }
+  function renderGoals() {
+    renderChrome();
+    const level = GOAL_LEVEL_MAP[S.goalLevel] ? S.goalLevel : 'week';
+    S.goalLevel = level;
+    const period = viewGoalPeriod(level);
+    const info = goalPeriodInfo(level, period);
+    const summary = goalSummary(level, period);
+    const levelMeta = GOAL_LEVEL_MAP[level];
+    const tabs = GOAL_LEVELS.map((l) => {
+      const per = l.key === level ? period : currentGoalPeriod(l.key);
+      const sum = goalSummary(l.key, per);
+      const pi = goalPeriodInfo(l.key, per);
+      return `<button class="goal-tab${l.key === level ? ' active' : ''}" data-action="goal-level" data-level="${l.key}">
+        <div class="goal-tab-top"><b>${l.label}</b><span class="goal-tab-count">${sum.count} 个</span></div>
+        <div class="goal-tab-sub">${sum.count ? `${sum.active} 个进行中 · 平均 ${sum.avg}%` : '还没有目标'}</div>
+        <div class="goal-tab-period">${ic('calendar')}${esc(pi.label)}</div>
+      </button>`;
+    }).join('');
+    const goals = sortedGoals(summary.items);
+    const cards = goals.map((g, i) => goalCardHtml(g, i)).join('');
+    const empty = `<div class="wb-card goal-empty">${ic('target')}<b>这一期还没有${levelMeta.label}</b><span>先定一个方向，再拆成两三条能勾掉的关键结果</span><button class="btn-primary sm" data-action="new-goal" data-level="${level}">${ic('plus')}新建${levelMeta.label}</button></div>`;
+    const dueList = activeGoalsByDeadline();
+    const nearest = dueList.length ? dueList[0] : null;
+    let nearestHtml = '暂无进行中的目标';
+    if (nearest) {
+      const di = goalDueInfo(nearest);
+      nearestHtml = `最近截止 ${goalPeriodInfo(nearest.level, nearest.period).endISO} · ${di.overdue ? `已逾期 ${-di.diff} 天` : `还剩 ${di.diff} 天`}`;
+    }
+    const wf = weekFocusItems(4);
+    const wkRows = wf.map(({ goal: g, kr }) => {
+      const lvl = GOAL_LEVEL_MAP[g.level] || GOAL_LEVEL_MAP.month;
+      const end = goalPeriodInfo(g.level, g.period).end;
+      const overdue = dayDiff(end, new Date()) < 0;
+      return `<div class="gw-row">
+        <button class="goal-kr-check" data-action="goal-kr-toggle" data-goal="${esc(g.id)}" data-kr="${esc(kr.id)}" title="标为完成（自动算进目标进度）">${ic('check')}</button>
+        <div class="gw-main"><button class="gw-title" data-action="edit-goal" data-id="${esc(g.id)}">${esc(kr.title)}</button><span class="gw-sub">${lvl.label} · ${esc(g.title)}</span></div>
+        <span class="gw-due${overdue ? ' overdue' : ''}">${esc(goalDueShort(g))}</span>
+      </div>`;
+    }).join('');
+    const dueGoals = dueList.slice(0, 4);
+    const drRows = dueGoals.map((g) => {
+      const pi = goalPeriodInfo(g.level, g.period);
+      const lvl = GOAL_LEVEL_MAP[g.level] || GOAL_LEVEL_MAP.month;
+      const diff = dayDiff(pi.end, new Date());
+      const big = diff < 0 ? `${-diff} 天` : diff === 0 ? '今天' : `${diff} 天`;
+      const small = diff < 0 ? '已逾期' : diff === 0 ? '截止' : '还剩';
+      return `<button class="gd-row" data-action="edit-goal" data-id="${esc(g.id)}">
+        <i class="gd-dot" style="background:${lvl.color}"></i>
+        <div class="gd-main"><b>${esc(g.title)}</b><span>${lvl.label} · ${pi.end.getMonth() + 1} 月 ${pi.end.getDate()} 日</span></div>
+        <div class="gd-days${diff < 0 ? ' overdue' : ''}"><b>${big}</b><span>${small}</span></div>
+      </button>`;
+    }).join('');
+    $('#view').innerHTML = `<div class="page-head">
+        <div><h2>目标</h2><p>年度定方向，季度拆阶段，月度排重点，周目标落到下一步。</p></div>
+        <div class="actions"><button class="btn-primary" data-action="new-goal" data-level="${level}">${ic('plus')}新建目标</button></div>
+      </div>
+      <div class="wb-card goal-tabs">${tabs}</div>
+      <div class="goal-period-row">
+        <div class="goal-period-nav">
+          <button class="icon-btn-boxed" data-action="goal-period-prev" title="上一期">${ic('chevron-left')}</button>
+          <div class="goal-period-label"><b>${esc(info.heading)}</b><span>${summary.krTotal ? `关键结果 ${summary.krDone}/${summary.krTotal} · ` : ''}平均完成 ${summary.avg}%</span></div>
+          <button class="icon-btn-boxed" data-action="goal-period-next" title="下一期">${ic('chevron-right')}</button>
+          ${info.isCurrent ? '' : `<button class="btn-sm-ghost goal-back-current" data-action="goal-period-today">回到本期</button>`}
+        </div>
+        <div class="goal-period-meta">${nearestHtml}</div>
+      </div>
+      <div class="goals-layout">
+        <div class="goal-list">${cards || empty}</div>
+        <aside class="goal-side">
+          <section class="wb-card goal-side-card goal-week-card">
+            <div class="goal-side-head"><h3>本周要推进</h3><span class="muted">${wf.length ? wf.length + ' 项' : ''}</span></div>
+            ${wkRows ? `<div class="gw-list">${wkRows}</div>` : `<div class="goal-side-empty">本周还没有可推进的关键结果${S.ws.goals.some((g) => goalOverlapsCurrentWeek(g) && g.status !== 'done') ? '，点目标旁的编辑加一条' : ''}。</div>`}
+            <div class="gw-foot"><span>勾选后自动算进对应目标进度</span><button class="link-btn" data-action="nav-goals" data-level="week">管理周目标${ic('arrow')}</button></div>
+          </section>
+          <section class="wb-card goal-side-card">
+            <div class="goal-side-head"><h3>新建目标</h3><span class="muted">先定周期，再慢慢拆</span></div>
+            ${quickGoalHtml()}
+          </section>
+          <section class="wb-card goal-side-card">
+            <div class="goal-side-head"><h3>截止提醒</h3><span class="muted">按最近截止排序</span></div>
+            ${drRows ? `<div class="gd-list">${drRows}</div>` : `<div class="goal-side-empty">所有目标都完成了，暂时没有截止提醒。</div>`}
+          </section>
+        </aside>
+      </div>`;
+  }
+
+  function goalFormPeriodOptions(level, selected) {
+    return goalPeriodOptions(level, selected).map((o) => `<option value="${esc(o.key)}"${o.key === selected ? ' selected' : ''}>${esc(o.info.label)}${o.info.isCurrent ? '（本期）' : ''}</option>`).join('');
+  }
+  function openGoalModal(goalId, opts = {}) {
+    const existing = goalId ? findGoal(goalId) : null;
+    const initLevel = existing ? existing.level : (GOAL_LEVEL_MAP[opts.level] ? opts.level : (GOAL_LEVEL_MAP[S.goalLevel] ? S.goalLevel : 'week'));
+    const initPeriod = existing ? existing.period : (opts.period || (initLevel === S.goalLevel ? viewGoalPeriod(initLevel) : currentGoalPeriod(initLevel)));
+    let krs = existing ? existing.keyResults.map((k) => Object.assign({}, k)) : [];
+    const projOpts = [...S.ws.projects].sort((a, b) => (a.archived ? 1 : 0) - (b.archived ? 1 : 0) || String(a.name || '').localeCompare(String(b.name || ''), 'zh'))
+      .map((p) => `<option value="${esc(p.id)}"${existing && existing.projectId === p.id ? ' selected' : ''}>${esc(p.name || '未命名项目')}${p.archived ? '（已归档）' : ''}</option>`).join('');
+    const initProgress = existing && !existing.keyResults.length ? goalProgressValue(existing) : 0;
+    openModal(`
+      <div class="modal-head"><h3>${existing ? '编辑目标' : '新建目标'}</h3><button class="modal-close" data-close-modal>${ic('x')}</button></div>
+      <form id="goalForm" class="set-stack goal-form">
+        <div class="field"><label>目标内容</label><input class="inp" id="goalTitle" value="${esc(existing ? existing.title : '')}" placeholder="想达成什么？例如：抖音技术展示号跑通并稳定获客" autocomplete="off"></div>
+        <div class="form-grid">
+          <div class="field"><label>目标层级</label><select class="sel" id="goalLevel">${GOAL_LEVELS.map((l) => `<option value="${l.key}"${l.key === initLevel ? ' selected' : ''}>${l.label}</option>`).join('')}</select></div>
+          <div class="field"><label>所属周期</label><select class="sel" id="goalPeriod">${goalFormPeriodOptions(initLevel, initPeriod)}</select></div>
+        </div>
+        <div class="form-grid">
+          <div class="field"><label>关联项目（可不选）</label><select class="sel" id="goalProject"><option value="">不关联项目</option>${projOpts}</select></div>
+          <div class="field" id="goalProgressField"${krs.length ? ' style="display:none"' : ''}><label>当前进度 <b id="goalProgressShow">${initProgress}%</b></label><input type="range" id="goalProgress" min="0" max="100" step="5" value="${initProgress}"></div>
+        </div>
+        <div class="field"><label>备注 / 衡量标准（可不填）</label><textarea class="textarea" id="goalNote" rows="2" placeholder="为什么定这个目标，或者做到什么程度算完成">${esc(existing ? existing.note : '')}</textarea></div>
+        <div class="field goal-kr-edit-field">
+          <div class="goal-kr-edit-head"><label>关键结果 <span id="goalKrCount">${krs.length}</span></label><button type="button" class="btn-sm-ghost" id="addGoalKr">${ic('plus')}添加关键结果</button></div>
+          <div id="goalKrRows" class="goal-kr-edit-rows"></div>
+          <div id="goalKrEmpty" class="goal-kr-edit-empty"${krs.length ? ' style="display:none"' : ''}>不拆关键结果时，可以直接拖动上面的进度；拆了关键结果后，进度和完成状态会按右侧「当前 / 目标」自动计算（目标填 1 就是完成 / 未完成）。</div>
+        </div>
+        <div class="modal-actions"><button type="button" class="btn-outline" data-close-modal>取消</button><button type="submit" class="btn-primary">${existing ? '保存修改' : '创建目标'}</button></div>
+      </form>`, {
+      wide: true, cls: 'goal-modal',
+      onMount(modal) {
+        const levelEl = modal.querySelector('#goalLevel');
+        const periodEl = modal.querySelector('#goalPeriod');
+        const progressEl = modal.querySelector('#goalProgress');
+        const progressShow = modal.querySelector('#goalProgressShow');
+        const progressField = modal.querySelector('#goalProgressField');
+        const krRows = modal.querySelector('#goalKrRows');
+        const krEmpty = modal.querySelector('#goalKrEmpty');
+        const krCount = modal.querySelector('#goalKrCount');
+        const renderKrs = () => {
+          krRows.innerHTML = krs.map((k, i) => `<div class="goal-kr-edit-row" data-index="${i}">
+            <input class="inp kr-title-inp" data-kr-field="title" value="${esc(k.title || '')}" placeholder="关键结果，例如：发布 3 条技术展示作品" autocomplete="off">
+            <div class="kr-num" title="当前值 / 目标值"><input class="inp" type="number" min="0" step="1" data-kr-field="current" value="${Number(k.current) || 0}" aria-label="当前值"><span>/</span><input class="inp" type="number" min="1" step="1" data-kr-field="target" value="${Math.max(1, Number(k.target) || 1)}" aria-label="目标值"></div>
+            <button type="button" class="goal-kr-remove" data-kr-remove="${i}" title="删除这条关键结果">${ic('x')}</button>
+          </div>`).join('');
+          krCount.textContent = String(krs.length);
+          const has = krs.length > 0;
+          progressField.style.display = has ? 'none' : '';
+          krEmpty.style.display = has ? 'none' : '';
+        };
+        renderKrs();
+        krRows.addEventListener('input', (e) => {
+          const row = e.target.closest('.goal-kr-edit-row'); if (!row) return;
+          const i = Number(row.dataset.index);
+          const field = e.target.dataset.krField;
+          if (!krs[i] || !field) return;
+          if (field === 'title') krs[i].title = e.target.value;
+          else krs[i][field] = Math.max(field === 'target' ? 1 : 0, Math.round(Number(e.target.value) || (field === 'target' ? 1 : 0)));
+        });
+        krRows.addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-kr-remove]'); if (!btn) return;
+          const i = Number(btn.dataset.krRemove);
+          if (!Number.isFinite(i)) return;
+          krs.splice(i, 1);
+          renderKrs();
+        });
+        modal.querySelector('#addGoalKr').addEventListener('click', () => {
+          krs.push({ id: uid('kr'), title: '', target: 1, current: 0, createdAt: nowIso(), updatedAt: nowIso() });
+          renderKrs();
+          const inputs = krRows.querySelectorAll('.kr-title-inp');
+          if (inputs.length) inputs[inputs.length - 1].focus();
+        });
+        levelEl.addEventListener('change', () => {
+          const lv = levelEl.value;
+          const per = lv === S.goalLevel ? viewGoalPeriod(lv) : currentGoalPeriod(lv);
+          periodEl.innerHTML = goalFormPeriodOptions(lv, per);
+        });
+        progressEl.addEventListener('input', () => { progressShow.textContent = clamp(Number(progressEl.value) || 0, 0, 100) + '%'; });
+        modal.querySelector('#goalTitle').focus();
+        modal.querySelector('#goalForm').addEventListener('submit', (e) => {
+          e.preventDefault();
+          const title = modal.querySelector('#goalTitle').value.trim();
+          if (!title) { toast('先写目标内容', 'err'); modal.querySelector('#goalTitle').focus(); return; }
+          const cleanKrs = krs.map((k) => {
+            const target = Math.max(1, Math.round(Number(k.target) || 1));
+            const current = Math.min(target, Math.max(0, Math.round(Number(k.current) || 0)));
+            return { id: k.id || uid('kr'), title: String(k.title || '').trim(), target, current, createdAt: k.createdAt || nowIso(), updatedAt: nowIso() };
+          }).filter((k) => k.title);
+          const t = nowIso();
+          const g = existing || { id: uid('gl'), createdAt: t, updatedAt: t, completedAt: '' };
+          g.title = title;
+          g.level = levelEl.value;
+          g.period = periodEl.value;
+          g.projectId = modal.querySelector('#goalProject').value || '';
+          g.note = modal.querySelector('#goalNote').value.trim();
+          g.keyResults = cleanKrs;
+          if (!cleanKrs.length) g.progress = clamp(Math.round(Number(progressEl.value) || 0), 0, 100);
+          recalcGoal(g);
+          if (!existing) S.ws.goals.unshift(g);
+          S.goalLevel = g.level;
+          S.goalPeriods[g.level] = g.period;
+          scheduleSave();
+          closeModal();
+          refreshGoalViews();
+          toast(existing ? '目标已更新' : '目标已创建', 'ok');
+        });
+      }
+    });
+  }
+  function quickAddGoal() {
+    const input = $('#quickGoalTitle'); if (!input) return;
+    const title = input.value.trim();
+    if (!title) { toast('先写想达成什么', 'err'); input.focus(); return; }
+    const levelEl = $('#quickGoalLevel');
+    const level = levelEl && GOAL_LEVEL_MAP[levelEl.value] ? levelEl.value : 'week';
+    const period = level === S.goalLevel ? viewGoalPeriod(level) : currentGoalPeriod(level);
+    const projectId = ($('#quickGoalProject') || {}).value || '';
+    const t = nowIso();
+    const g = recalcGoal({ id: uid('gl'), level, period, title, note: '', projectId, progress: 0, status: 'active', keyResults: [], createdAt: t, updatedAt: t, completedAt: '' });
+    S.ws.goals.unshift(g);
+    S.goalLevel = level;
+    S.goalPeriods[level] = period;
+    scheduleSave();
+    if (S.view === 'goals') renderGoals(); else renderView();
+    toast(`已添加${GOAL_LEVEL_MAP[level].label}，点编辑可以继续拆关键结果`, 'ok', 3200);
+  }
+  function toggleGoalKr(goalId, krId) {
+    const g = findGoal(goalId); if (!g) return;
+    const k = g.keyResults.find((x) => x.id === krId); if (!k) return;
+    const target = Math.max(1, Number(k.target) || 1);
+    k.current = goalKrDone(k) ? 0 : target;
+    k.updatedAt = nowIso();
+    recalcGoal(g);
+    scheduleSave();
+    refreshGoalViews();
+  }
+  function stepGoalKr(goalId, krId, delta) {
+    const g = findGoal(goalId); if (!g) return;
+    const k = g.keyResults.find((x) => x.id === krId); if (!k) return;
+    const target = Math.max(1, Number(k.target) || 1);
+    k.current = clamp((Number(k.current) || 0) + delta, 0, target);
+    k.updatedAt = nowIso();
+    recalcGoal(g);
+    scheduleSave();
+    refreshGoalViews();
+  }
+  function deleteGoal(id) {
+    const g = findGoal(id); if (!g) return;
+    confirmDialog({
+      title: '删除目标', message: `确定删除「${esc(g.title)}」吗？目标下面的关键结果也会一起删除。`, okText: '删除',
+      onOk() {
+        S.ws.goals = S.ws.goals.filter((x) => x.id !== id);
+        scheduleSave();
+        refreshGoalViews();
+        toast('目标已删除');
+      }
+    });
+  }
+  function shiftGoalView(delta) {
+    const level = S.goalLevel;
+    S.goalPeriods[level] = shiftGoalPeriod(level, viewGoalPeriod(level), delta);
+    renderGoals();
+    const content = $('#content'); if (content) content.scrollTop = 0;
   }
 
   /* ===================== 今日：任务操作 ===================== */
@@ -2787,7 +3366,7 @@
                 ? `<div class="field"><label>同一 Wi-Fi 下，用手机浏览器打开</label>${cfg.lanUrls.map((u) => `<div class="lan-url-row"><div class="code-path">${esc(u)}</div><button class="btn-outline sm" data-action="copy-text" data-text="${esc(u)}">${ic('copy')}复制</button></div>`).join('')}<span class="hint">电脑上的工作台程序要保持运行，手机和电脑连接同一个 Wi-Fi；打开后就是手机版页面，和电脑共用同一份数据。</span></div>`
                 : `<div class="set-desc" style="color:var(--text2);line-height:1.8">已开启局域网监听，但暂时没找到局域网 IP，请检查电脑的网络连接。</div>`)
               : `<div class="set-desc" style="color:var(--text2);line-height:1.8">现在只允许这台电脑本机打开。要让手机访问，请关闭工作台后用带 <code>--lan</code> 的方式启动（双击桌面的「一人工作室工作台（手机访问）」快捷方式）；首次启动 Windows 防火墙弹窗时选「允许专用网络」。手机和电脑要在同一个 Wi-Fi，只在可信的家里 / 工作室网络使用。</div>`}
-            <div class="set-desc">手机版包含今日、日历、项目、草稿箱、文案灵感、数据分析、工时、客户报价、素材库、归档、知夏和设置；桌面端布局保持不变。</div>
+            <div class="set-desc">手机版包含今日、日历、目标、项目、草稿箱、文案灵感、数据分析、工时、客户报价、素材库、归档、知夏和设置；桌面端布局保持不变。</div>
           </div>
         </div>
       </div>`;
@@ -2810,14 +3389,13 @@
         if (stack) stack.innerHTML = `
           <div class="set-desc" style="color:var(--text2);line-height:1.8">
             <b>这是什么：</b>手机独立版是一个纯网页 PWA，直接读写 GitHub 私有仓库里的 <code>workspace.json</code>，不要求手机和电脑在同一个 Wi-Fi，电脑关机也能打开。可以把本页「添加到主屏幕」，用起来和 App 一样。<br>
-            <b>可以做什么：</b>今日、日历、项目、草稿箱、文案灵感、数据分析、工时、客户报价、归档；草稿 / 文案 / 发布记录里选的图片会压缩后跟随记录一起同步。<br>
+            <b>可以做什么：</b>今日、日历、目标、项目、草稿箱、文案灵感、数据分析、工时、客户报价、归档；草稿 / 文案 / 发布记录里选的图片会压缩后跟随记录一起同步。<br>
             <b>不支持什么：</b>素材库大视频和本地文件上传（只保留路径 / 网址记录）；打开电脑本机文件；知夏和 AI 美化。这些仍然在电脑端工作台使用。<br>
             <b>存储位置：</b>Token 只保存在这台手机的浏览器里；数据缓存存在本机 IndexedDB；不经过第三方服务器。前端页面代码放在公开仓库，里面没有任何业务数据。
           </div>`;
         return;
       }
       if (title.includes('工作台与本地数据')) {
-        const label = card.querySelector('label[for=""]');
         const pathField = card.querySelector('#dataPath');
         const field = pathField ? pathField.closest('.field') : null;
         if (field) {
@@ -2842,7 +3420,7 @@
           if (hint) hint.innerHTML = 'Token 只保存在这台手机的浏览器里，不会写进仓库。建议只授权私有仓库的 <b>Contents: Read and write</b> 权限。';
         }
         const desc = card.querySelector('.set-desc');
-        if (desc) desc.innerHTML = `<b>同步范围：</b>待办、项目、草稿、文案、发布记录、日历行程、工时、报价、素材记录和知夏对话；草稿 / 文案 / 发布记录里的照片随记录一起同步。素材库上传的大文件只存在电脑上，手机上只能看到记录。<br><b>冲突处理：</b>每条记录按更新时间合并，删除不会被另一台设备“复活”；拿不准的保留到手机本地冲突备份里，不静默丢内容。<br><b>离线与失败：</b>断网时照常写本机缓存，恢复后自动补传；同步失败会在右上角云图标显示状态。设备：${esc((S.config && S.config.device) || '手机独立版')} · v${esc((S.config && S.config.appVersion) || '1.0.0')}`;
+        if (desc) desc.innerHTML = `<b>同步范围：</b>待办、目标、项目、草稿、文案、发布记录、日历行程、工时、报价、素材记录和知夏对话；草稿 / 文案 / 发布记录里的照片随记录一起同步。素材库上传的大文件只存在电脑上，手机上只能看到记录。<br><b>冲突处理：</b>每条记录按更新时间合并，删除不会被另一台设备“复活”；拿不准的保留到手机本地冲突备份里，不静默丢内容。<br><b>离线与失败：</b>断网时照常写本机缓存，恢复后自动补传；同步失败会在右上角云图标显示状态。设备：${esc((S.config && S.config.device) || '手机独立版')} · v${esc((S.config && S.config.appVersion) || '1.0.0')}`;
       }
     });
   }
@@ -3017,13 +3595,13 @@
         toast('已载入示例数据，可在「设置」里清空', 'ok');
       } catch (e) { toast(e.message || '示例载入失败', 'err'); }
     };
-    const hasData = S.ws.tasks.length || S.ws.projects.length || S.ws.docs.length || S.ws.drafts.length || S.ws.analytics.length || S.ws.schedules.length;
+    const hasData = S.ws.tasks.length || S.ws.projects.length || S.ws.goals.length || S.ws.docs.length || S.ws.drafts.length || S.ws.analytics.length || S.ws.schedules.length;
     if (hasData) confirmDialog({ title: '载入示例数据', message: '会覆盖当前工作台里的全部内容，确定吗？', okText: '覆盖并载入', onOk: doLoad });
     else doLoad();
   }
   function resetWorkspace() {
     confirmDialog({
-      title: '清空工作台', message: '待办、项目、草稿、文案、发布记录、日历行程、工时、报价和素材记录都会被清空，且不能从页面撤销（本机素材文件夹里已上传的原文件会保留）。确定吗？', okText: '确认清空',
+      title: '清空工作台', message: '待办、项目、目标、草稿、文案、发布记录、日历行程、工时、报价和素材记录都会被清空，且不能从页面撤销（本机素材文件夹里已上传的原文件会保留）。确定吗？', okText: '确认清空',
       onOk() {
         const fresh = ensureWorkspace({});
         S.ws = fresh; S.selectedProjectId = null; S.selectedDocId = null; S.selectedDraftId = null;
@@ -3038,7 +3616,7 @@
   function searchEntries() {
     const entries = [];
     Object.keys(VIEW_META).filter((v) => !(window.WB_STANDALONE && v === 'zhixia')).forEach((v) => {
-      entries.push({ group: '页面', icon: v === 'today' ? 'today' : v === 'calendar' ? 'calendar' : v === 'projects' ? 'list' : v === 'drafts' ? 'draft' : v === 'copy' ? 'file' : v === 'analytics' ? 'chart' : v === 'time' ? 'clock' : v === 'quotes' ? 'wallet' : v === 'assets' ? 'folder' : v === 'archive' ? 'archive' : v === 'zhixia' ? 'sparkles' : 'settings', title: VIEW_META[v].title, sub: '打开页面', action: () => go(v) });
+      entries.push({ group: '页面', icon: v === 'today' ? 'today' : v === 'calendar' ? 'calendar' : v === 'goals' ? 'target' : v === 'projects' ? 'list' : v === 'drafts' ? 'draft' : v === 'copy' ? 'file' : v === 'analytics' ? 'chart' : v === 'time' ? 'clock' : v === 'quotes' ? 'wallet' : v === 'assets' ? 'folder' : v === 'archive' ? 'archive' : v === 'zhixia' ? 'sparkles' : 'settings', title: VIEW_META[v].title, sub: '打开页面', action: () => go(v) });
     });
     sortedOpenTasks().slice(0, 30).forEach((t) => {
       const p = t.projectId ? findProject(t.projectId) : null;
@@ -3046,6 +3624,11 @@
     });
     (S.ws.schedules || []).slice().sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')) || String(a.time || '99:99').localeCompare(String(b.time || '99:99'))).slice(0, 40).forEach((s) => entries.push({ group: '行程', icon: 'calendar', title: s.title, sub: [s.date, s.time || '全天', s.done ? '已完成' : ''].filter(Boolean).join(' · '), action: () => go('calendar', { date: s.date }) }));
     S.ws.projects.filter((p) => !p.archived).slice(0, 30).forEach((p) => entries.push({ group: '项目', icon: 'list', title: p.name, sub: [p.priority ? '优先' : '', p.stage, p.nextStep].filter(Boolean).join(' · ') || '未写下一步', action: () => go('projects', { projectId: p.id }) }));
+    (S.ws.goals || []).slice(0, 40).forEach((g) => {
+      const lv = GOAL_LEVEL_MAP[g.level] || GOAL_LEVEL_MAP.month;
+      const pi = goalPeriodInfo(g.level, g.period);
+      entries.push({ group: '目标', icon: 'target', title: g.title, sub: [lv.label, pi.shortLabel, goalProgressValue(g) + '%', g.status === 'done' ? '已完成' : goalNextStep(g)].filter(Boolean).join(' · '), action: () => { S.goalLevel = g.level; S.goalPeriods[g.level] = g.period; go('goals'); } });
+    });
     sortedDrafts().slice(0, 30).forEach((d) => entries.push({ group: '草稿', icon: 'draft', title: d.title || '未命名草稿', sub: excerpt(d.content, 40), action: () => { S.selectedDraftId = d.id; go('drafts', { draftId: d.id }); } }));
     sortedAnalytics().slice(0, 30).forEach((r) => entries.push({ group: '发布记录', icon: 'chart', title: r.title || '未命名作品', sub: [recPlatform(r), recAccount(r) ? '@' + recAccount(r) : '未填账号', r.publishDate || '', `播放 ${fmtMetric(r.views)}`].filter(Boolean).join(' · '), action: () => { S.analyticsFilter = 'all'; S.analyticsAccountFilter = 'all'; go('analytics'); } }));
     sortedDocs().slice(0, 30).forEach((d) => entries.push({ group: '文案', icon: 'file', title: d.title || '未命名', sub: excerpt(d.content, 40), action: () => { S.copyFilter = 'all'; S.selectedDocId = d.id; go('copy', { docId: d.id, filter: 'all' }); } }));
@@ -3056,7 +3639,7 @@
   function openSearch() {
     let entries = [];
     openModal(`
-      <div class="cmd-input-row">${ic('search')}<input id="cmdInput" placeholder="搜索待办、行程、项目、草稿、文案、发布记录、报价、素材，或跳转页面…" autocomplete="off"><kbd>Esc</kbd></div>
+      <div class="cmd-input-row">${ic('search')}<input id="cmdInput" placeholder="搜索待办、目标、行程、项目、草稿、文案、发布记录、报价、素材，或跳转页面…" autocomplete="off"><kbd>Esc</kbd></div>
       <div class="cmd-results" id="cmdResults"></div>`, {
       cls: 'cmd-modal',
       onMount(modal) {
@@ -3065,7 +3648,7 @@
         const render = () => {
           const q = input.value.trim().toLowerCase();
           const all = searchEntries();
-          const filtered = q ? all.filter((e) => (e.title + ' ' + e.sub + ' ' + e.group).toLowerCase().includes(q)) : all.filter((e) => e.group === '页面' || ['待办', '行程', '项目', '草稿', '文案', '发布记录'].includes(e.group)).slice(0, 18);
+          const filtered = q ? all.filter((e) => (e.title + ' ' + e.sub + ' ' + e.group).toLowerCase().includes(q)) : all.filter((e) => e.group === '页面' || ['待办', '行程', '项目', '目标', '草稿', '文案', '发布记录'].includes(e.group)).slice(0, 20);
           entries = filtered.slice(0, 40);
           if (!entries.length) { results.innerHTML = '<div class="cmd-empty">没有找到相关内容</div>'; return; }
           let html = ''; let lastGroup = '';
@@ -3097,6 +3680,19 @@
     switch (action) {
       case 'toggle-add-task': S.todoAddOpen = !S.todoAddOpen; if (S.view === 'today') renderToday(); setTimeout(() => { if (S.todoAddOpen) { const t = $('#addTaskTitle'); if (t) t.focus(); } }, 0); break;
       case 'add-task': addTaskFromToday(); break;
+      case 'home-goal-level': if (GOAL_LEVEL_MAP[el.dataset.level]) { S.homeGoalLevel = el.dataset.level; renderToday(); } break;
+      case 'nav-goals': if (GOAL_LEVEL_MAP[el.dataset.level]) { S.goalLevel = el.dataset.level; S.goalPeriods[S.goalLevel] = ''; } go('goals'); break;
+      case 'new-goal': { const lv = GOAL_LEVEL_MAP[el.dataset.level] ? el.dataset.level : (GOAL_LEVEL_MAP[S.goalLevel] ? S.goalLevel : 'week'); const per = lv === S.goalLevel ? viewGoalPeriod(lv) : currentGoalPeriod(lv); openGoalModal(null, { level: lv, period: per }); break; }
+      case 'edit-goal': openGoalModal(id); break;
+      case 'del-goal': deleteGoal(id); break;
+      case 'goal-level': if (GOAL_LEVEL_MAP[el.dataset.level]) { S.goalLevel = el.dataset.level; renderGoals(); const c = $('#content'); if (c) c.scrollTop = 0; } break;
+      case 'goal-period-prev': shiftGoalView(-1); break;
+      case 'goal-period-next': shiftGoalView(1); break;
+      case 'goal-period-today': S.goalPeriods[S.goalLevel] = ''; renderGoals(); break;
+      case 'quick-add-goal': quickAddGoal(); break;
+      case 'goal-kr-toggle': toggleGoalKr(el.dataset.goal, el.dataset.kr); break;
+      case 'goal-kr-inc': stepGoalKr(el.dataset.goal, el.dataset.kr, 1); break;
+      case 'goal-kr-dec': stepGoalKr(el.dataset.goal, el.dataset.kr, -1); break;
       case 'toggle-task': toggleTask(id); break;
       case 'toggle-task-priority': toggleTaskPriority(id); break;
       case 'del-task': deleteTask(id); break;
@@ -3241,6 +3837,17 @@
       else if (t.id === 'draftTitle') updateDraftFromInput('title', t.value);
       else if (t.id === 'draftContent') updateDraftFromInput('content', t.value);
       else if (t.id === 'chatDraft') S.chatDraft = t.value;
+      else if (t.matches && t.matches('input[data-goal-range]')) {
+        const g = findGoal(t.dataset.goalRange); if (!g) return;
+        const pct = clamp(Math.round(Number(t.value) || 0), 0, 100);
+        g.progress = pct;
+        const card = t.closest('.goal-card');
+        if (card) {
+          const pctEl = card.querySelector('.goal-pct'); if (pctEl) pctEl.textContent = pct + '%';
+          const bar = card.querySelector('.goal-bar i'); if (bar) bar.style.width = pct + '%';
+        }
+        scheduleSave();
+      }
     });
     document.addEventListener('change', (e) => {
       const t = e.target;
@@ -3254,6 +3861,19 @@
         d.projectId = t.value || ''; d.updatedAt = nowIso(); scheduleSave();
         if (S.docProjectFilter !== 'all' && recordProjectKey(d) !== S.docProjectFilter) S.docProjectFilter = 'all';
         renderCopy(); toast('已归到「' + recordProjectName(d) + '」', 'ok', 1600);
+      } else if (t.matches && t.matches('input[data-goal-range]')) {
+        const g = findGoal(t.dataset.goalRange); if (!g) return;
+        g.progress = clamp(Math.round(Number(t.value) || 0), 0, 100);
+        recalcGoal(g);
+        scheduleSave();
+        refreshGoalViews();
+      } else if (t.id === 'quickGoalLevel') {
+        const hint = $('#goalQuickHint');
+        if (hint) {
+          const lv = GOAL_LEVEL_MAP[t.value] ? t.value : 'week';
+          const per = lv === S.goalLevel ? viewGoalPeriod(lv) : currentGoalPeriod(lv);
+          hint.innerHTML = `${ic('flag')}目标分年度 / 季度 / 月度 / 周 · 当前周期：${esc(goalPeriodInfo(lv, per).shortLabel)}`;
+        }
       } else if (t.matches && t.matches('select[data-change="quote-status"]')) {
         const q = S.ws.quotes.find((x) => x.id === t.dataset.id); if (!q) return;
         q.status = t.value; q.updatedAt = nowIso(); scheduleSave();
@@ -3288,14 +3908,38 @@
     document.addEventListener('focusout', () => {
       setTimeout(() => { if (S.pendingRemoteApply) tryApplyRemote(); }, 320);
     });
-    document.addEventListener('visibilitychange', () => { if (!document.hidden && S.ws) refreshSyncStatus(); });
-    window.addEventListener('focus', () => { if (S.ws) refreshSyncStatus(); });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && S.ws) { refreshSyncStatus(); checkServerVersion(); } });
+    window.addEventListener('focus', () => { if (S.ws) { refreshSyncStatus(); checkServerVersion(); } });
     // 离开前尝试保存
     window.addEventListener('beforeunload', () => {
       if (S.saveDirty || S.saveInFlight) {
         try { fetch('/api/workspace', { method: 'PUT', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(S.ws) }); } catch (_) { /* ignore */ }
       }
     });
+  }
+
+  /* ===================== 版本更新提示 ===================== */
+  let serverVersionNoticed = '';
+  function showUpdateBanner(version) {
+    if (document.getElementById('updateBar')) return;
+    const el = document.createElement('div');
+    el.id = 'updateBar'; el.className = 'update-bar';
+    el.innerHTML = `<span>工作台已更新到 v${esc(version)}，当前页面还是旧版</span><button id="updateReloadBtn" type="button">立即刷新</button>`;
+    document.body.appendChild(el);
+    const btn = el.querySelector('#updateReloadBtn');
+    if (btn) btn.addEventListener('click', () => { location.replace(location.pathname + '?v=' + Date.now() + (location.hash || '')); });
+  }
+  async function checkServerVersion() {
+    if (window.WB_STANDALONE) return;
+    if (!/^https?:$/.test(location.protocol)) return;
+    try {
+      const h = await api('/api/health');
+      const v = h && h.version ? String(h.version) : '';
+      if (v && v !== APP_BUILT) {
+        serverVersionNoticed = v;
+        showUpdateBanner(v);
+      }
+    } catch (_) { /* 独立手机版没有本地 /api/health，忽略 */ }
   }
 
   /* ===================== 启动 ===================== */
@@ -3318,6 +3962,7 @@
       if (VIEW_META[hashView] && !(standalone && hashView === 'zhixia')) S.view = hashView;
       renderView();
       renderSyncBadge();
+      checkServerVersion();
     } catch (e) {
       const hint = standalone
         ? '请检查手机网络后刷新页面重试；也可以在「设置」里检查仓库、分支和 Token。'
@@ -3328,7 +3973,7 @@
     // 计时器每秒刷新
     setInterval(() => { if (S.ws && S.ws.time.running) refreshTimerUI(); }, 1000);
     // 每 5 秒查一次同步状态：更新左下角状态，并在其他电脑推送后自动刷新内容
-    setInterval(() => { if (!document.hidden && S.ws) refreshSyncStatus(); }, 5000);
+    setInterval(() => { if (!document.hidden && S.ws) { refreshSyncStatus(); checkServerVersion(); } }, 5000);
   }
 
   init();

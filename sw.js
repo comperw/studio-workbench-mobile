@@ -1,7 +1,7 @@
 /* 一人工作室工作台 · 手机独立版 Service Worker
  * 只缓存页面外壳，保证离线也能打开；业务数据由 gh-adapter.js 存在 IndexedDB。
  */
-const CACHE = 'studio-workbench-mobile-v1.1.0';
+const CACHE = 'studio-workbench-mobile-v1.2.0';
 const SHELL = [
   './',
   './index.html',

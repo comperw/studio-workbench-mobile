@@ -10,11 +10,11 @@
   const DEFAULT_REPO = 'comperw/WorkSpace';
   const DEFAULT_BRANCH = 'main';
   const DEFAULT_PATH = 'workspace.json';
-  const VERSION = '1.1.0';
-  const COLLECTION_KEYS = ['tasks', 'projects', 'docs', 'drafts', 'analytics', 'schedules', 'quotes', 'assets'];
+  const VERSION = '1.2.0';
+  const COLLECTION_KEYS = ['tasks', 'projects', 'docs', 'drafts', 'analytics', 'schedules', 'quotes', 'assets', 'goals'];
   const EMPTY_BASE = {
     schema: 1, meta: {}, ui: {}, tasks: [], projects: [], docs: [], drafts: [], analytics: [],
-    schedules: [], quotes: [], assets: [], time: { running: null, sessions: [] }, ai: { messages: [] }
+    schedules: [], quotes: [], assets: [], goals: [], time: { running: null, sessions: [] }, ai: { messages: [] }
   };
 
   const origFetch = window.fetch ? window.fetch.bind(window) : null;
@@ -135,7 +135,7 @@
     if (ws.time.running === undefined) ws.time.running = null;
     ws.ai = Object.assign({ messages: [] }, ws.ai || {});
     if (!Array.isArray(ws.ai.messages)) ws.ai.messages = [];
-    ['tasks', 'projects', 'docs', 'drafts', 'analytics', 'schedules', 'quotes', 'assets'].forEach((k) => {
+    ['tasks', 'projects', 'docs', 'drafts', 'analytics', 'schedules', 'quotes', 'assets', 'goals'].forEach((k) => {
       if (!Array.isArray(ws[k])) ws[k] = [];
     });
     ws.tasks.forEach((t) => { if (t && typeof t === 'object') t.priority = !!t.priority; });
@@ -177,6 +177,7 @@
       schedules: w.schedules || [],
       quotes: w.quotes || [],
       assets: w.assets || [],
+      goals: w.goals || [],
       running: (w.time || {}).running,
       sessions: (w.time || {}).sessions || [],
       messages: (w.ai || {}).messages || []
@@ -812,6 +813,9 @@
     let body = null;
     if (init && typeof init.body === 'string' && init.body) {
       try { body = JSON.parse(init.body); } catch (_) { body = null; }
+    }
+    if (cleanPath === '/api/health') {
+      return jsonResponse({ ok: true, version: VERSION, device: '手机独立版', standalone: true });
     }
     if (cleanPath === '/api/workspace') {
       if (method === 'GET') {
