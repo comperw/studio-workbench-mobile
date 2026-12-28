@@ -1,0 +1,45 @@
+name: tmp-pwa-v131-update
+
+on:
+  push:
+    paths:
+      - '.github/workflows/tmp-pwa-v131-update.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download and verify files
+        run: |
+          set -e
+          curl -fsSL "https://aka.doubaocdn.com/s/trKpEtTQ9l" -o index.html
+          curl -fsSL "https://aka.doubaocdn.com/s/A0eAG5UJjl" -o app.js
+          curl -fsSL "https://aka.doubaocdn.com/s/OjbwIVZvL5" -o gh-adapter.js
+          curl -fsSL "https://aka.doubaocdn.com/s/PePEvUOTEJ" -o manifest.webmanifest
+          curl -fsSL "https://aka.doubaocdn.com/s/wUepuGWEJV" -o sw.js
+          curl -fsSL "https://aka.doubaocdn.com/s/HiRWFN4L4h" -o README.md
+          curl -fsSL "https://aka.doubaocdn.com/s/wNVbvpVtlH" -o standalone.css
+          cat > /tmp/sums.txt <<'EOF'
+          059e04e2f9431d215c7f2a6529ece83548fc7c04a6b484e59b272a4037cc8d88  index.html
+          79142bdc78e58b4ddc29af380b929ccf46d99a848db31106c37c791794150d16  app.js
+          e472ffb096378189e50c222e9873e6c89f567c9dde04d307e07799071e1d6f96  gh-adapter.js
+          01631bfbdc956c3c41fa68d3178b65821f5cc99b859079b760f3c1e28cbe7589  manifest.webmanifest
+          bd9d1c7eaec82846c8e8b990a49c8aae753e7aada3719df32c45a73cb710d4a1  sw.js
+          d59e4f7f5b09b07d43ddf22be48d6a70120ccf8a85d3611decec4518fb6e3a77  README.md
+          ba31316fe2442c9ef0c5b9e16dcf0db8644fe8b3c5caa612062c6af9809d327c  standalone.css
+          EOF
+          sha256sum -c /tmp/sums.txt
+      - name: Commit and push
+        run: |
+          set -e
+          git config user.name "workbench-deploy"
+          git config user.email "workbench-deploy@users.noreply.github.com"
+          git add index.html app.js gh-adapter.js manifest.webmanifest sw.js README.md standalone.css
+          if git diff --cached --quiet; then echo "nothing to commit"; exit 0; fi
+          git commit -m "PWA v1.3.1: rename mobile app to WorkSpace"
+          git push
