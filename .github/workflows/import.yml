@@ -35,7 +35,6 @@ jobs:
           test -f "$src/index.html"
           rm -rf "$src/.github"
           cp -r "$src"/. .
-          ls -la
 
       - name: Commit site files to main
         run: |
@@ -45,16 +44,23 @@ jobs:
           if ! git diff --cached --quiet; then
             git commit -m "feat: publish standalone mobile workbench site"
             git push
-          else
-            echo "No file changes to commit"
           fi
 
-      - name: Stage Pages artifact
+      - name: Try enable Pages and save response
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          src=/tmp/site/mobile-pwa
-          mkdir -p _site
-          cp -r "$src/index.html" "$src/styles.css" "$src/standalone.css" "$src/app.js" "$src/gh-adapter.js" "$src/manifest.webmanifest" "$src/sw.js" "$src/icons" _site/
-          ls -la _site
+          {
+            echo "--- POST create pages ---"
+            gh api -X POST "repos/${GITHUB_REPOSITORY}/pages" -f build_type=workflow 2>&1 || true
+            echo "--- GET pages ---"
+            gh api "repos/${GITHUB_REPOSITORY}/pages" 2>&1 || true
+          } > /tmp/pages-debug.txt
+          cat /tmp/pages-debug.txt
+          cp /tmp/pages-debug.txt pages-debug.txt
+          git add pages-debug.txt
+          git commit -m "debug: pages api response" || true
+          git push || true
 
       - name: Setup Pages
         uses: actions/configure-pages@v5
@@ -62,10 +68,9 @@ jobs:
           enablement: true
 
       - name: Upload artifact
-        uses: actions/upload-pages-artifact@v3
+        if: always()
+        uses: actions/upload-artifact@v4
         with:
-          path: _site
-
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
+          name: pages-debug
+          path: /tmp/pages-debug.txt
+          if-no-files-found: ignore
