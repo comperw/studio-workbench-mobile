@@ -1,0 +1,30 @@
+name: Update mobile app files
+
+on:
+  push:
+    paths:
+      - .github/workflows/update-mobile.yml
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download updated files
+        run: |
+          set -e
+          curl -fsSL "https://aka.doubaocdn.com/s/Vfcwz7Wwn9" -o app.js
+          curl -fsSL "https://aka.doubaocdn.com/s/jB6VUzuJtw" -o styles.css
+          curl -fsSL "https://aka.doubaocdn.com/s/lRfTXaBa1d" -o gh-adapter.js
+          curl -fsSL "https://aka.doubaocdn.com/s/7esrdtSkuu" -o sw.js
+          curl -fsSL "https://aka.doubaocdn.com/s/Cn7dTEKGQW" -o README.md
+      - name: Commit updated files
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add app.js styles.css gh-adapter.js sw.js README.md
+          git diff --cached --quiet || git commit -m "Update mobile workbench to v1.1.0"
+          git push
