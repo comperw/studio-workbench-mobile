@@ -7,12 +7,14 @@
 
   const VIEW_META = {
     today: { title: '今日', desc: () => `${todayShortLabel()} · 先做最重要的那一件` },
+    diary: { title: '随心', desc: '写两句今天的心情，收进自己的小日记本' },
     calendar: { title: '日历', desc: '按天填写行程，今天要做的事都放在这里' },
     projects: { title: '项目', desc: '盯住每个项目的下一步' },
     drafts: { title: '草稿箱', desc: '按项目归档 · 可随时转入文案灵感' },
     copy: { title: '文案灵感', desc: '按项目归档 · 可与草稿箱互转' },
     analytics: { title: '数据分析', desc: '记录各平台已发布内容的表现，和文案灵感对得上' },
     time: { title: '工时', desc: '专注计时与本周工时记录' },
+    breathe: { title: '喘口气', desc: '给自己一分钟 · 什么都不用完成' },
     goals: { title: '目标', desc: '年度定方向，季度拆阶段，月度排重点，周目标落到下一步' },
     quotes: { title: '客户报价', desc: '把报价和状态放在一个地方' },
     assets: { title: '素材库', desc: '上传本地图片、视频和文件，或记下常用素材的位置' },
@@ -24,7 +26,7 @@
   const PLATFORMS = ['抖音', '小红书', '视频号', 'B站', '快手', '公众号', '其他'];
   const PLATFORM_COLORS = { '抖音': '#111827', '小红书': '#E11D48', '视频号': '#16A34A', 'B站': '#0EA5E9', '快手': '#EA580C', '公众号': '#059669', '其他': '#64748B' };
   const ACCOUNT_UNSET = '__unset__';
-  const APP_BUILT = '1.10.0';
+  const APP_BUILT = '1.10.5';
   const GOAL_LEVELS = [
     { key: 'year', label: '年度目标', short: '年度', desc: '年度目标', color: '#0284C7' },
     { key: 'quarter', label: '季度目标', short: '季度', desc: '季度目标', color: '#7C3AED' },
@@ -42,6 +44,9 @@
     selectedDraftId: null,
     calendarDate: null,
     calendarMonth: null,
+    diaryDate: null,
+    diaryMonth: null,
+    diaryMoodDraft: null,
     focusDraftTitle: false,
     analyticsFilter: 'all',
     analyticsAccountFilter: 'all',
@@ -70,7 +75,9 @@
     mobileSheet: null,
     mobileDraftDetail: false,
     mobileCopyDetail: false,
-    mobileProjectDetail: false
+    mobileProjectDetail: false,
+    breatheReturn: 'today',
+    breathe: { active: false, durationMin: 3, elapsed: 0, running: false, done: false, lastTs: 0, raf: 0, popped: new Set(), sound: 'rain', soundOn: true, volume: 60, audioPending: false, actionIdx: 0, _paintKey: '' }
   };
 
   /* ===================== 基础工具 ===================== */
@@ -218,6 +225,8 @@
     ws.docs.forEach((d) => { if (!Array.isArray(d.photos)) d.photos = []; if (!d.projectId) d.projectId = ''; });
     ws.drafts = Array.isArray(ws.drafts) ? ws.drafts.map((d) => Object.assign({ photos: [], projectId: '' }, d)) : [];
     ws.drafts.forEach((d) => { if (!Array.isArray(d.photos)) d.photos = []; if (!d.projectId) d.projectId = ''; });
+    ws.diaries = Array.isArray(ws.diaries) ? ws.diaries.filter((d) => d && typeof d === 'object' && /^\d{4}-\d{2}-\d{2}$/.test(String(d.date || ''))).map((d) => Object.assign({ title: '', content: '', mood: 'happy', photos: [] }, d)) : [];
+    ws.diaries.forEach((d) => { if (!Array.isArray(d.photos)) d.photos = []; if (!['happy', 'calm', 'tired', 'joy'].includes(d.mood)) d.mood = 'happy'; d.title = String(d.title || ''); d.content = String(d.content || ''); });
     ws.analytics = Array.isArray(ws.analytics) ? ws.analytics.map((r) => Object.assign({ photos: [] }, r)) : [];
     ws.analytics.forEach((r) => { if (!Array.isArray(r.photos)) r.photos = []; });
     ws.schedules = Array.isArray(ws.schedules) ? ws.schedules : [];
@@ -254,6 +263,7 @@
   function findProject(id) { return S.ws.projects.find((p) => p.id === id) || null; }
   function findDoc(id) { return S.ws.docs.find((d) => d.id === id) || null; }
   function findDraft(id) { return S.ws.drafts.find((d) => d.id === id) || null; }
+  function findDiary(id) { return (S.ws.diaries || []).find((d) => d.id === id) || null; }
   function findAnalytics(id) { return S.ws.analytics.find((r) => r.id === id) || null; }
   function activeProjects() {
     return S.ws.projects.filter((p) => !p.archived && p.status !== 'done')
@@ -735,6 +745,7 @@
     S.saveDirty = true;
     setSync('saving');
     $$('.save-state').forEach((el) => { el.textContent = '保存中…'; el.classList.remove('saved'); });
+    $$('.diary-saved-text').forEach((el) => { el.textContent = '正在保存…'; });
     clearTimeout(S.saveTimer);
     if (immediate) { S.saveTimer = null; flushSave(); return; }
     S.saveTimer = setTimeout(() => { S.saveTimer = null; flushSave(); }, 450);
@@ -749,12 +760,14 @@
       S.saveInFlight = false;
       setSync('saved');
       $$('.save-state').forEach((el) => { el.textContent = '已保存'; el.classList.add('saved'); });
+      { const _dt = new Date(); const _hm = diaryD2(_dt.getHours()) + ':' + diaryD2(_dt.getMinutes()); $$('.diary-saved-text').forEach((el) => { el.textContent = '已自动保存 ' + _hm; const _pill = el.closest('.diary-saved-pill'); if (_pill) _pill.classList.remove('empty'); }); }
       refreshSyncStatus();
       if (S.saveDirty && !S.saveTimer) S.saveTimer = setTimeout(() => { S.saveTimer = null; flushSave(); }, 200);
     } catch (e) {
       S.saveInFlight = false;
       S.saveDirty = false;
       setSync('error');
+      $$('.diary-saved-text').forEach((el) => { el.textContent = '保存失败，稍后再试'; });
       toast(e.message || '保存失败', 'err');
     }
   }
@@ -847,7 +860,7 @@
   /* ===================== 页面外壳 ===================== */
   function mobileTabFor(view) {
     if (view === 'drafts' || view === 'copy' || view === 'analytics') return 'content';
-    if (['goals', 'time', 'quotes', 'assets', 'archive', 'zhixia', 'settings'].includes(view)) return 'more';
+    if (['goals', 'time', 'breathe', 'quotes', 'assets', 'archive', 'zhixia', 'settings'].includes(view)) return 'more';
     return view;
   }
   function closeMobileSheet() {
@@ -887,6 +900,7 @@
       const items = [
         ['goals', 'target', '目标', '年度 / 季度 / 月度 / 周目标'],
         ['time', 'clock', '工时', '专注与本周记录'],
+        ['breathe', 'wind', '喘口气', '一分钟微休息'],
         ['quotes', 'wallet', '客户报价', '报价与跟进状态'],
         ['assets', 'folder', '素材库', window.WB_STANDALONE ? '素材路径与网址' : '本地上传与预览'],
         ['archive', 'archive', '归档', '已归档项目'],
@@ -922,12 +936,16 @@
     $('#brandName').textContent = name;
     if ($('#mobileBrandName')) $('#mobileBrandName').textContent = name;
     document.title = `${name} · ${meta.title}`;
+    document.body.classList.toggle('view-diary', S.view === 'diary');
+    document.body.classList.toggle('view-breathe', S.view === 'breathe');
     refreshTimerUI();
   }
   function renderView() {
     if (!S.ws) return;
     const viewEl = $('#view');
     if (viewEl) viewEl.classList.remove('mobile-detail-view');
+    if (S.view === 'diary') return renderDiary();
+    if (S.view === 'breathe') return renderBreathe();
     if (S.view === 'today') return renderToday();
     if (S.view === 'calendar') return renderCalendar();
     if (S.view === 'goals') return renderGoals();
@@ -948,11 +966,20 @@
     if (opts.docId !== undefined) S.selectedDocId = opts.docId;
     if (opts.draftId !== undefined) S.selectedDraftId = opts.draftId;
     if (opts.filter !== undefined) S.copyFilter = opts.filter;
-    S.view = VIEW_META[view] ? view : 'today';
+    const nextView = VIEW_META[view] ? view : 'today';
+    if (S.view === 'breathe' && nextView !== 'breathe') breatheLeave();
+    if (nextView === 'breathe' && S.view !== 'breathe') S.breatheReturn = S.view || 'today';
+    S.view = nextView;
     if (S.view === 'calendar') {
       const picked = typeof opts.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(opts.date) ? opts.date : todayISO();
       S.calendarDate = picked;
       S.calendarMonth = picked.slice(0, 7);
+    }
+    if (S.view === 'diary') {
+      const picked = typeof opts.date === 'string' && diaryIsDate(opts.date) ? opts.date : todayISO();
+      S.diaryDate = picked;
+      S.diaryMonth = picked.slice(0, 7);
+      if (S.diaryMoodDraft && S.diaryMoodDraft.date !== picked) S.diaryMoodDraft = null;
     }
     if (S.view === 'drafts') S.mobileDraftDetail = opts.draftId !== undefined;
     if (S.view === 'copy') S.mobileCopyDetail = opts.docId !== undefined;
@@ -2388,6 +2415,7 @@
   function photoOwner(kind, id) {
     if (kind === 'draft') return findDraft(id);
     if (kind === 'doc') return findDoc(id);
+    if (kind === 'diary') return findDiary(id);
     if (kind === 'analytics') return findAnalytics(id);
     return null;
   }
@@ -2481,7 +2509,7 @@
     </div>`;
     el.classList.add('open');
   }
-  function appendPhotos(kind, ownerId, photos) {
+  function appendPhotos(kind, ownerId, photos, opts = {}) {
     const owner = photoOwner(kind, ownerId);
     if (!owner) return;
     owner.photos = photosOf(owner).concat(photos);
@@ -2489,8 +2517,9 @@
     scheduleSave(true);
     if (kind === 'draft') { if (S.view === 'drafts') renderDrafts(); }
     else if (kind === 'doc') { if (S.view === 'copy') renderCopy(); }
+    else if (kind === 'diary') { if (S.view === 'diary') renderDiary(); }
     else if (kind === 'analytics') { if (S.view === 'analytics') renderAnalytics(); }
-    toast(`已导入 ${photos.length} 张照片`, 'ok');
+    if (!(opts && opts.silent)) toast((opts && opts.toastText) || `已导入 ${photos.length} 张照片`, 'ok');
   }
   function requestRemovePhoto(kind, ownerId, photoId) {
     const owner = photoOwner(kind, ownerId);
@@ -2505,12 +2534,411 @@
         scheduleSave(true);
         if (kind === 'draft') renderDrafts();
         else if (kind === 'doc') renderCopy();
+        else if (kind === 'diary') renderDiary();
         else if (kind === 'analytics') renderAnalytics();
         toast('已移除照片');
       }
     });
   }
 
+/* ===================== 随心（日记本） ===================== */
+  const DIARY_ASSET_BASE = './assets/diary/';
+  const DIARY_MOODS = [
+    { key: 'happy', label: '开心', bg: '#FFE6BC', edge: '#F6C177', ink: '#B46A22' },
+    { key: 'calm', label: '平静', bg: '#DCEFE6', edge: '#A9D8C2', ink: '#3F8066' },
+    { key: 'tired', label: '有点累', bg: '#E5E4F4', edge: '#C3C1E6', ink: '#68649D' },
+    { key: 'joy', label: '小雀跃', bg: '#FADCE2', edge: '#F1B5C3', ink: '#B95774' }
+  ];
+  const DIARY_QUOTES = [
+    '慢慢来，今天也有在好好生活呀。',
+    '不用每一页都精彩，平安顺心就很好。',
+    '把心事写下来，心里就松快一点。',
+    '你已经做得很好了，剩下的交给时间。',
+    '普通的一天，也值得被温柔记住。',
+    '别急，花有花期，你也有自己的节奏。'
+  ];
+  const DIARY_WEEK_CN = ['一', '二', '三', '四', '五', '六', '日'];
+  let diaryPasteChain = Promise.resolve();
+
+  function diaryD2(n) { return String(n).padStart(2, '0'); }
+  function diaryIsDate(v) { return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v); }
+  function diaryMoodMeta(key) { return DIARY_MOODS.find((m) => m.key === key) || DIARY_MOODS[0]; }
+  function diaryMoodSvg(key, size = 18) {
+    const ink = diaryMoodMeta(key).ink;
+    const base = `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${ink}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.2" stroke-opacity=".85"/>`;
+    if (key === 'calm') return base + `<path d="M8.6 11.2h2.1M13.3 11.2h2.1"/><path d="M9.2 15c1.6 1 3.9 1 5.6 0"/></svg>`;
+    if (key === 'tired') return base + `<path d="M8.4 11.6c.7-.6 1.5-.6 2.1 0M13.5 11.6c.6-.6 1.5-.6 2.1 0"/><path d="M9.6 15.2c1.5.3 3.3.2 4.8-.3"/></svg>`;
+    if (key === 'joy') return base + `<path d="M8.2 10.4l2.2 1.2-2.2 1.2M15.8 10.4 13.6 11.6l2.2 1.2"/><path d="M8.7 14.5c1.8 2.5 4.8 2.5 6.6 0"/></svg>`;
+    return base + `<circle cx="9.2" cy="10.7" r="1" fill="${ink}" stroke="none"/><circle cx="14.8" cy="10.7" r="1" fill="${ink}" stroke="none"/><path d="M8.5 14.3c2 2.2 5 2.2 7 0"/></svg>`;
+  }
+  function diarySelectedDate() { return diaryIsDate(S.diaryDate) ? S.diaryDate : todayISO(); }
+  function diaryViewMonth() { return /^\d{4}-\d{2}$/.test(S.diaryMonth || '') ? S.diaryMonth : diarySelectedDate().slice(0, 7); }
+  function diaryAddDays(dateStr, delta) {
+    const d = parseDate(dateStr) || new Date();
+    d.setDate(d.getDate() + delta);
+    return todayISO(d);
+  }
+  function diaryEntries() { return S.ws && Array.isArray(S.ws.diaries) ? S.ws.diaries : []; }
+  function diaryHasSubstance(d) {
+    if (!d || typeof d !== 'object') return false;
+    return !!(String(d.title || '').trim() || String(d.content || '').trim() || (Array.isArray(d.photos) && d.photos.length));
+  }
+  function findDiary(id) { return diaryEntries().find((d) => d.id === id) || null; }
+  function diaryByDate(date) {
+    const _ts = (x) => { const t = Date.parse(x && x.updatedAt ? x.updatedAt : ''); return isNaN(t) ? 0 : t; };
+    const list = diaryEntries().filter((d) => d && d.date === date).sort((a, b) => _ts(b) - _ts(a));
+    return list.find(diaryHasSubstance) || list[0] || null;
+  }
+  function diaryUniqueEntries() {
+    const map = new Map();
+    diaryEntries().forEach((d) => {
+      if (!diaryHasSubstance(d) || !diaryIsDate(d.date)) return;
+      const old = map.get(d.date);
+      if (!old || String(d.updatedAt || '') >= String(old.updatedAt || '')) map.set(d.date, d);
+    });
+    const _ts = (x) => { const t = Date.parse(x && x.updatedAt ? x.updatedAt : ''); return isNaN(t) ? 0 : t; };
+    return Array.from(map.values()).sort((a, b) => b.date.localeCompare(a.date) || _ts(b) - _ts(a));
+  }
+  function diaryEntryDateSet() {
+    const set = new Set();
+    diaryEntries().forEach((d) => { if (diaryHasSubstance(d) && diaryIsDate(d.date)) set.add(d.date); });
+    return set;
+  }
+  function diaryStats() {
+    const entries = diaryUniqueEntries();
+    const year = new Date().getFullYear();
+    const yearCount = entries.filter((d) => Number(String(d.date).slice(0, 4)) === year).length;
+    const set = new Set(entries.map((d) => d.date));
+    let cursor = todayISO();
+    let streak = 0;
+    if (!set.has(cursor)) cursor = diaryAddDays(cursor, -1);
+    while (set.has(cursor)) { streak += 1; cursor = diaryAddDays(cursor, -1); }
+    return { yearCount, streak, total: entries.length };
+  }
+  function diaryMonthWritten(ym) { return diaryUniqueEntries().filter((d) => String(d.date).slice(0, 7) === ym).length; }
+  function diaryWordCount(text) { return Array.from(String(text || '').replace(/\s+/g, '')).length; }
+  function diaryTimeHM(iso) {
+    const d = parseDate(iso);
+    if (!d) return '--:--';
+    return `${diaryD2(d.getHours())}:${diaryD2(d.getMinutes())}`;
+  }
+  function diaryWeekdayCn(dateStr) { const d = parseDate(dateStr) || new Date(); return DIARY_WEEK_CN[(d.getDay() + 6) % 7]; }
+  function diaryDateLabel(dateStr) {
+    const d = parseDate(dateStr) || new Date();
+    return `${d.getMonth() + 1} 月 ${d.getDate()} 日 · 周${DIARY_WEEK_CN[(d.getDay() + 6) % 7]}`;
+  }
+  function diaryMonthLabel(ym) {
+    const parts = String(ym || '').split('-');
+    return `${Number(parts[0]) || new Date().getFullYear()} 年 ${Number(parts[1]) || (new Date().getMonth() + 1)} 月`;
+  }
+  function diaryHeroCopy(dateStr) {
+    const today = todayISO();
+    if (dateStr === today) return { line1: '今天也辛苦啦，', line2: '来写两句吧' };
+    if (dateStr < today) return { line1: '把这一天，', line2: '也轻轻收好' };
+    return { line1: '给这一天，', line2: '先留一页吧' };
+  }
+  function diaryFlavor(dateStr) {
+    const _today = todayISO();
+    if (dateStr !== _today) return dateStr < _today ? '回看 · 随心小札' : '写给未来 · 随心小札';
+    const h = new Date().getHours();
+    const part = h < 6 ? '凌晨' : h < 9 ? '清晨' : h < 12 ? '上午' : h < 14 ? '午后' : h < 18 ? '傍晚' : '夜晚';
+    return `${part} · 室内暖灯`;
+  }
+  function diaryQuoteFor(dateStr) {
+    let sum = 0;
+    String(dateStr || '').split('').forEach((c) => { sum += c.charCodeAt(0) || 0; });
+    return DIARY_QUOTES[sum % DIARY_QUOTES.length];
+  }
+  function diaryEnsureEntry(date) {
+    const picked = diaryIsDate(date) ? date : diarySelectedDate();
+    let d = diaryByDate(picked);
+    if (d) {
+      if (S.diaryMoodDraft && S.diaryMoodDraft.date === picked) {
+        if (!diaryHasSubstance(d)) d.mood = S.diaryMoodDraft.mood || 'happy';
+        S.diaryMoodDraft = null;
+      }
+      return d;
+    }
+    const t = nowIso();
+    const mood = S.diaryMoodDraft && S.diaryMoodDraft.date === picked ? (S.diaryMoodDraft.mood || 'happy') : 'happy';
+    d = { id: uid('dr'), date: picked, title: '', content: '', mood, photos: [], createdAt: t, updatedAt: t };
+    if (!Array.isArray(S.ws.diaries)) S.ws.diaries = [];
+    S.ws.diaries.push(d);
+    if (S.diaryMoodDraft && S.diaryMoodDraft.date === picked) S.diaryMoodDraft = null;
+    return d;
+  }
+  function diarySelectedMood(entry) {
+    const sel = diarySelectedDate();
+    if (entry) return entry.mood || 'happy';
+    if (S.diaryMoodDraft && S.diaryMoodDraft.date === sel) return S.diaryMoodDraft.mood || 'happy';
+    return 'happy';
+  }
+  function updateDiaryFromInput(field, value) {
+    const date = diarySelectedDate();
+    const d = diaryEnsureEntry(date);
+    d[field] = value;
+    d.updatedAt = nowIso();
+    scheduleSave();
+    const wc = $('#diaryWordCount');
+    if (wc) wc.textContent = `${diaryWordCount(d.content)} 字`;
+    const pill = $('.diary-saved-pill');
+    if (pill) pill.classList.remove('empty');
+  }
+  function diarySetMood(mood) {
+    const key = DIARY_MOODS.some((m) => m.key === mood) ? mood : 'happy';
+    const date = diarySelectedDate();
+    const existing = diaryByDate(date);
+    if (existing) {
+      existing.mood = key;
+      existing.updatedAt = nowIso();
+      scheduleSave();
+      renderDiary();
+      return;
+    }
+    S.diaryMoodDraft = { date, mood: key };
+    renderDiary();
+  }
+  function diarySelectDate(date, opts = {}) {
+    if (!diaryIsDate(date)) return;
+    S.diaryDate = date;
+    S.diaryMonth = date.slice(0, 7);
+    if (S.diaryMoodDraft && S.diaryMoodDraft.date !== date) S.diaryMoodDraft = null;
+    if (opts.closeModal) closeModal();
+    if (S.view === 'diary') renderDiary();
+    else go('diary', { date });
+  }
+  function shiftDiaryMonth(delta) {
+    const parts = diaryViewMonth().split('-').map(Number);
+    const d = new Date(parts[0], parts[1] - 1 + delta, 1);
+    S.diaryMonth = `${d.getFullYear()}-${diaryD2(d.getMonth() + 1)}`;
+    renderDiary();
+  }
+  function diaryMonthCells(ym, selectedDate) {
+    const parts = String(ym).split('-').map(Number);
+    const y = parts[0], m = parts[1];
+    const first = new Date(y, m - 1, 1);
+    const offset = (first.getDay() + 6) % 7;
+    const daysInMonth = new Date(y, m, 0).getDate();
+    const total = Math.ceil((offset + daysInMonth) / 7) * 7;
+    const dates = diaryEntryDateSet();
+    const today = todayISO();
+    const cells = [];
+    for (let i = 0; i < total; i++) {
+      const d = new Date(y, m - 1, 1 - offset + i);
+      const ds = todayISO(d);
+      cells.push({
+        date: ds,
+        day: d.getDate(),
+        out: d.getMonth() !== m - 1,
+        has: dates.has(ds),
+        isToday: ds === today,
+        selected: ds === selectedDate
+      });
+    }
+    return cells;
+  }
+  function diaryWeekDays(dateStr) {
+    const d = parseDate(dateStr) || new Date();
+    const offset = (d.getDay() + 6) % 7;
+    const start = new Date(d.getFullYear(), d.getMonth(), d.getDate() - offset);
+    const dates = diaryEntryDateSet();
+    const today = todayISO();
+    const list = [];
+    for (let i = 0; i < 7; i++) {
+      const x = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
+      const ds = todayISO(x);
+      list.push({
+        date: ds,
+        weekday: DIARY_WEEK_CN[i],
+        day: x.getDate(),
+        out: ds.slice(0, 7) !== dateStr.slice(0, 7),
+        has: dates.has(ds),
+        isToday: ds === today,
+        selected: ds === dateStr
+      });
+    }
+    return list;
+  }
+  function diaryCalendarHtml(selectedDate) {
+    const ym = diaryViewMonth();
+    const cells = diaryMonthCells(ym, selectedDate);
+    const stats = diaryStats();
+    const written = diaryMonthWritten(ym);
+    return `<div class="diary-cal-card">
+      <div class="diary-cal-head">
+        <div><div class="diary-cal-title">${ic('calendar')}随心日历</div><div class="diary-cal-sub">每天写一点，慢慢攒成自己的小册子</div></div>
+        <div class="diary-cal-month"><button type="button" data-action="diary-month-prev" title="上个月">${ic('chevron-left')}</button><b>${diaryMonthLabel(ym)}</b><button type="button" data-action="diary-month-next" title="下个月">${ic('chevron-right')}</button></div>
+      </div>
+      <div class="diary-weekdays">${DIARY_WEEK_CN.map((w) => `<span>${w}</span>`).join('')}</div>
+      <div class="diary-days">${cells.map((c) => `<button type="button" class="diary-day ${c.out ? 'out' : ''} ${c.isToday ? 'today' : ''} ${c.selected ? 'selected' : ''} ${c.has ? 'has' : ''}" data-action="diary-select-date" data-date="${c.date}" aria-label="${c.date}">${c.day}</button>`).join('')}</div>
+      <div class="diary-cal-foot"><span>${ic('book')}本月写了 <b>${written}</b> 天</span><span>${ic('leaf')}连续记录 <b>${stats.streak}</b> 天</span></div>
+    </div>`;
+  }
+  function diaryWeekHtml(selectedDate) {
+    const days = diaryWeekDays(selectedDate);
+    const d = parseDate(selectedDate) || new Date();
+    return `<div class="diary-week-card">
+      <div class="diary-week-head"><span>${ic('calendar')}随心日历</span><b>${d.getFullYear()} 年 ${d.getMonth() + 1} 月</b></div>
+      <div class="diary-week">${days.map((x) => `<button type="button" class="diary-week-day ${x.out ? 'out' : ''} ${x.isToday ? 'today' : ''} ${x.selected ? 'selected' : ''} ${x.has ? 'has' : ''}" data-action="diary-select-date" data-date="${x.date}"><span>${x.weekday}</span><b>${x.day}</b></button>`).join('')}</div>
+    </div>`;
+  }
+  function diaryRecentHtml() {
+    const all = diaryUniqueEntries();
+    const rows = all.slice(0, 6).map((e) => {
+      const dd = parseDate(e.date) || new Date();
+      const mm = diaryMoodMeta(e.mood);
+      const title = String(e.title || '').trim() || '无题的小日记';
+      const raw = String(e.content || '').replace(/\s+/g, ' ').trim();
+      const excerpt = raw ? (raw.length > 40 ? raw.slice(0, 40) + '…' : raw) : '这一天只留下了照片和心情。';
+      const photoCount = Array.isArray(e.photos) ? e.photos.length : 0;
+      return `<button type="button" class="diary-entry" data-action="diary-select-date" data-date="${esc(e.date)}">
+        <span class="diary-date-tile"><b>${dd.getDate()}</b><span>${dd.getMonth() + 1} 月</span></span>
+        <span class="diary-entry-main"><b class="diary-entry-title">${esc(title)}</b><span class="diary-entry-excerpt">${esc(excerpt)}</span><span class="diary-entry-meta"><i class="diary-mood-tag" style="--tag-bg:${mm.bg};--tag-ink:${mm.ink}">${mm.label}</i>周${DIARY_WEEK_CN[(dd.getDay() + 6) % 7]}${photoCount ? ` · ${photoCount} 张照片` : ''}</span></span>
+        <span class="diary-entry-arrow">${ic('chevron-right')}</span>
+      </button>`;
+    }).join('');
+    const empty = `<div class="diary-empty-recent">${ic('paw', 'paw-ic')}<b>还没有写过随心</b><span>写下第一篇，小熊在这儿等你～</span></div>`;
+    return `<div class="diary-recent-card">
+      <div class="diary-recent-head"><div><h3>${ic('book')}最近写过的</h3><em>每一个普通的日子，都值得被记住</em></div><button type="button" class="diary-all-link" data-action="diary-all">全部 ${all.length} 篇${ic('chevron-right')}</button></div>
+      <div class="diary-recent-list">${rows || empty}</div>
+    </div>`;
+  }
+  function diaryPhotosStripHtml(entry) {
+    const photos = entry && Array.isArray(entry.photos) ? entry.photos : [];
+    if (!photos.length) return '';
+    return `<div class="diary-photo-strip"><span class="diary-strip-label">${ic('image')}照片 ${photos.length}</span>${photos.map((ph) => `<span class="diary-strip-thumb"><button type="button" class="diary-strip-open" data-action="view-photo" data-kind="diary" data-owner="${esc(entry.id)}" data-photo="${esc(ph.id)}" title="查看照片"><img src="${esc(ph.data)}" alt="${esc(ph.name || '照片')}" loading="lazy"></button><button type="button" class="diary-strip-remove" data-action="remove-photo" data-kind="diary" data-owner="${esc(entry.id)}" data-photo="${esc(ph.id)}" title="移除照片">${ic('x')}</button></span>`).join('')}<span class="diary-strip-tip">也可以直接 Ctrl+V 粘贴图片</span></div>`;
+  }
+  function renderDiary() {
+    const viewEl = $('#view'); if (!viewEl) return;
+    renderChrome();
+    const today = todayISO();
+    const sel = diarySelectedDate();
+    S.diaryMonth = diaryViewMonth();
+    const entry = diaryByDate(sel);
+    const has = !!entry && diaryHasSubstance(entry);
+    const selectedMood = diarySelectedMood(entry);
+    const stats = diaryStats();
+    const hero = diaryHeroCopy(sel);
+    const photos = entry && Array.isArray(entry.photos) ? entry.photos : [];
+    const quote = diaryQuoteFor(sel);
+    const wordCount = diaryWordCount(entry ? entry.content : '');
+    const statusText = has ? `已自动保存 ${diaryTimeHM(entry.updatedAt)}` : '新的一页';
+    const dd = parseDate(sel) || new Date();
+    const edHeading = sel === today ? '今天的随心' : `${dd.getMonth() + 1} 月 ${dd.getDate()} 日的随心`;
+    let polaroidHtml;
+    if (photos.length) {
+      const ph = photos[0];
+      polaroidHtml = `<button type="button" class="diary-polaroid has-photo" data-action="view-photo" data-kind="diary" data-owner="${esc(entry.id)}" data-photo="${esc(ph.id)}" title="查看照片"><img src="${esc(ph.data)}" alt="${esc(ph.name || '随心照片')}" loading="lazy">${photos.length > 1 ? `<span class="diary-photo-count">共 ${photos.length} 张</span>` : ''}</button>`;
+    } else {
+      polaroidHtml = `<button type="button" class="diary-polaroid is-empty" data-action="diary-add-photo" title="添加今天的照片"><img src="${DIARY_ASSET_BASE}desk.jpg" alt="暖灯下的书桌" loading="lazy"><span class="diary-polaroid-plus">${ic('plus')}添加照片</span></button>`;
+    }
+    viewEl.innerHTML = `<div class="diary-page">
+      <section class="diary-hero">
+        <span class="diary-doodle d1" aria-hidden="true">✦</span>
+        <span class="diary-doodle d2" aria-hidden="true">✦</span>
+        <span class="diary-doodle d3" aria-hidden="true">·</span>
+        <div class="diary-hero-copy">
+          <div class="diary-hero-top"><span class="diary-date-chip">${ic('calendar')}${diaryDateLabel(sel)}</span><span class="diary-tag">${ic('heart')}随心小札</span></div>
+          <h1>${hero.line1}<br class="diary-mobile-br">${hero.line2}</h1>
+          <p class="diary-hero-sub"><span class="diary-sub-long">不用写得漂亮，也不用写给谁看。这一刻，慢慢记录，只属于你。</span><span class="diary-sub-short">不用写得多漂亮，只写给自己看。</span></p>
+          <div class="diary-hero-stats"><span class="diary-stat-pill">${ic('book')}今年已写 <b>${stats.yearCount}</b> 篇</span><span class="diary-stat-pill diary-stat-streak">${ic('leaf')}连续记录 <b>${stats.streak}</b> 天</span><span class="diary-hero-note">${ic('sun')}慢慢来，记录本身就是礼物</span></div>
+        </div>
+        <div class="diary-hero-art" aria-hidden="true">
+          <div class="diary-bubble">我在这儿陪你～</div>
+          <span class="diary-heart-hi">${ic('heart')}</span>
+          <img class="diary-bear" src="${DIARY_ASSET_BASE}bear.png" alt="">
+        </div>
+      </section>
+      <div class="diary-grid">
+        <section class="diary-editor">
+          <div class="diary-ed-head">
+            <div class="diary-ed-kicker"><span class="diary-ed-pencil">${ic('edit')}</span><div><b>${edHeading}</b><em>${diaryFlavor(sel)}</em></div></div>
+            <div class="diary-ed-status">${has ? `<button type="button" class="diary-del-btn" data-action="diary-delete" title="删除这一天的随心">${ic('trash')}</button>` : ''}<span class="diary-saved-pill ${has ? '' : 'empty'}">${ic('check')}<i class="diary-saved-text">${esc(statusText)}</i></span></div>
+          </div>
+          <input id="diaryTitle" class="diary-title-input" type="text" maxlength="60" placeholder="给今天起个小标题…" value="${esc(entry ? entry.title : '')}" autocomplete="off">
+          ${diaryWeekHtml(sel)}
+          <div class="diary-mood-row">
+            <span class="diary-mood-label">今天的心情</span>
+            <div class="diary-moods">${DIARY_MOODS.map((m) => `<button type="button" class="diary-mood-chip ${selectedMood === m.key ? 'active' : ''}" data-action="diary-set-mood" data-mood="${m.key}" title="${m.label}">${diaryMoodSvg(m.key, 18)}<span>${m.label}</span></button>`).join('')}</div>
+          </div>
+          <div class="diary-paper">
+            <div class="diary-paper-inner">
+              <textarea id="diaryContent" class="diary-textarea" maxlength="20000" placeholder="今天发生了什么？开心的小事、没说出口的话，都可以写在这里…">${esc(entry ? entry.content : '')}</textarea>
+              <div class="diary-side">${polaroidHtml}<div class="diary-polaroid-cap">${photos.length ? '今天的小瞬间' : '暖灯下的小书桌'}</div></div>
+            </div>
+            <div class="diary-paper-quote">${ic('leaf')}<span>${esc(quote)}</span>${ic('heart')}</div>
+          </div>
+          ${diaryPhotosStripHtml(entry)}
+          <div class="diary-foot">
+            <div class="diary-foot-tools">
+              <button type="button" class="diary-tool-btn" data-action="diary-add-photo">${ic('image')}添加照片</button>
+              <button type="button" class="diary-tool-btn diary-tool-luck" data-action="diary-add-luck">${ic('heart')}记下小确幸</button>
+              <span class="diary-wordcount" id="diaryWordCount">${wordCount} 字</span>
+            </div>
+            <button type="button" class="diary-save-btn" data-action="diary-save">${ic('check')}收进随心</button>
+          </div>
+        </section>
+        <aside class="diary-rail">
+          ${diaryCalendarHtml(sel)}
+          ${diaryRecentHtml()}
+        </aside>
+      </div>
+    </div>`;
+  }
+  function diaryPasteImagesIntoDiary(files) {
+    const list = Array.from(files || []).filter((f) => f && String(f.type || '').startsWith('image/'));
+    if (!list.length) return Promise.resolve();
+    diaryPasteChain = diaryPasteChain.then(async () => {
+      const picked = [];
+      for (const file of list) {
+        if (file.size > 30 * 1024 * 1024) { toast('图片超过 30MB，已跳过', 'err'); continue; }
+        try { picked.push(await compressImageFile(file)); } catch (_) { toast('图片读取失败，已跳过', 'err'); }
+      }
+      if (!picked.length) return;
+      const active = document.activeElement;
+      const restore = active && active.id && document.body.contains(active) ? { id: active.id, start: active.selectionStart, end: active.selectionEnd, scroll: active.scrollTop } : null;
+      const d = diaryEnsureEntry(diarySelectedDate());
+      appendPhotos('diary', d.id, picked, { silent: true });
+      if (restore && S.view === 'diary') {
+        requestAnimationFrame(() => {
+          const el = document.getElementById(restore.id);
+          if (!el) return;
+          try {
+            el.focus({ preventScroll: true });
+            if (typeof restore.start === 'number') el.setSelectionRange(restore.start, restore.end);
+            el.scrollTop = restore.scroll || 0;
+          } catch (_) { /* ignore */ }
+        });
+      }
+      toast(`已粘贴 ${picked.length} 张照片`, 'ok');
+    }).catch(() => {});
+    return diaryPasteChain;
+  }
+  function diaryInsertLuck() {
+    const d = diaryEnsureEntry(diarySelectedDate());
+    const line = '今天的小确幸：';
+    if (!String(d.content || '').includes(line)) {
+      const prefix = d.content && !/\n$/.test(d.content) ? '\n' : '';
+      d.content = String(d.content || '') + prefix + line;
+      d.updatedAt = nowIso();
+      scheduleSave();
+      renderDiary();
+    }
+    requestAnimationFrame(() => { const ta = $('#diaryContent'); if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); ta.scrollTop = ta.scrollHeight; } });
+  }
+  function openDiaryAll() {
+    const entries = diaryUniqueEntries();
+    if (!entries.length) { toast('还没有写过随心'); return; }
+    const rows = entries.map((e) => {
+      const dd = parseDate(e.date) || new Date();
+      const mm = diaryMoodMeta(e.mood);
+      const title = String(e.title || '').trim() || '无题的小日记';
+      const raw = String(e.content || '').replace(/\s+/g, ' ').trim();
+      const ex = raw ? (raw.length > 64 ? raw.slice(0, 64) + '…' : raw) : '这一天只留下了照片和心情。';
+      return `<button type="button" class="diary-all-item" data-action="diary-select-date" data-date="${esc(e.date)}"><span class="diary-all-date"><b>${dd.getMonth() + 1} 月 ${dd.getDate()} 日</b><em>周${DIARY_WEEK_CN[(dd.getDay() + 6) % 7]}</em></span><span class="diary-all-main"><b>${esc(title)}</b><span>${esc(ex)}</span></span><i class="diary-mood-tag" style="--tag-bg:${mm.bg};--tag-ink:${mm.ink}">${mm.label}</i></button>`;
+    }).join('');
+    openModal(`<div class="modal-head"><h3>全部随心 · ${entries.length} 篇</h3><button class="modal-close" data-close-modal>${ic('x')}</button></div><div class="diary-all-list">${rows}</div>`);
+  }
   /* ===================== 草稿箱 ===================== */
   function renderDrafts() {
     renderChrome();
@@ -3163,6 +3591,704 @@
         toast('发布记录已删除');
       }
     });
+  }
+
+/* ===================== 喘口气 · 解压角 ===================== */
+  const BREATHE_ASSET_BASE = './assets/breathe/';
+  const BREATHE_SOUNDS = [
+    { key: 'rain', label: '雨声', name: '小雨落在窗台', icon: 'rain' },
+    { key: 'fire', label: '壁炉', name: '柴火轻轻噼啪', icon: 'fire' },
+    { key: 'cafe', label: '咖啡馆', name: '咖啡馆的低语', icon: 'cup' },
+    { key: 'keyboard', label: '键盘声', name: '轻轻敲击键盘', icon: 'keyboard' },
+    { key: 'wave', label: '海浪', name: '海浪慢慢拍岸', icon: 'wave' }
+  ];
+  const BREATHE_ACTIONS = [
+    '把视线移到窗外，发 20 秒呆',
+    '慢慢转一圈脖子，前后左右',
+    '站起来伸个懒腰，踮踮脚',
+    '喝两口水，看看远处',
+    '搓热手掌，捂住眼睛 10 秒',
+    '耸一下肩，再慢慢落下',
+    '闭眼听 30 秒周围的声音',
+    '深呼吸三次，呼气长一点',
+    '只收一件桌上的小东西',
+    '伸个懒腰，再走两步',
+    '对着屏幕里的自己笑一下',
+    '给自己倒一杯温水'
+  ];
+  const BREATHE_CYCLE = 14; // 4 秒吸气 + 4 秒停住 + 6 秒呼气
+  const breatheAudio = { ctx: null, master: null, active: null, buffers: {} };
+
+  function breatheVolumeGain(vol) {
+    const v = clamp(Number(vol) || 0, 0, 100) / 100;
+    return v * v * 1.05;
+  }
+
+  function breatheAudioCtx() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    if (!breatheAudio.ctx) {
+      try {
+        breatheAudio.ctx = new AC();
+        breatheAudio.master = breatheAudio.ctx.createGain();
+        breatheAudio.master.gain.value = breatheVolumeGain(S.breathe.volume);
+        breatheAudio.master.connect(breatheAudio.ctx.destination);
+      } catch (_) {
+        breatheAudio.ctx = null;
+        breatheAudio.master = null;
+        return null;
+      }
+    }
+    return breatheAudio.ctx;
+  }
+
+  function breatheNoiseBuffer(ctx, kind) {
+    if (breatheAudio.buffers[kind]) return breatheAudio.buffers[kind];
+    const len = Math.floor(ctx.sampleRate * 4);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    if (kind === 'white') {
+      for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    } else if (kind === 'pink') {
+      let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+      for (let i = 0; i < len; i++) {
+        const w = Math.random() * 2 - 1;
+        b0 = 0.99886 * b0 + w * 0.0555179;
+        b1 = 0.99332 * b1 + w * 0.0750759;
+        b2 = 0.96900 * b2 + w * 0.1538520;
+        b3 = 0.86650 * b3 + w * 0.3104856;
+        b4 = 0.55000 * b4 + w * 0.5329522;
+        b5 = -0.7616 * b5 - w * 0.0168980;
+        d[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362) * 0.11;
+        b6 = w * 0.115926;
+      }
+    } else {
+      let last = 0;
+      for (let i = 0; i < len; i++) {
+        const w = Math.random() * 2 - 1;
+        last = (last + 0.02 * w) / 1.02;
+        d[i] = last * 3.2;
+      }
+    }
+    breatheAudio.buffers[kind] = buf;
+    return buf;
+  }
+
+  function breatheBuildAmbient(ctx, key) {
+    const nodes = [];
+    const timers = [];
+    let stopped = false;
+    const later = (fn, ms) => {
+      const id = setTimeout(() => { if (!stopped) fn(); }, ms);
+      timers.push(id);
+    };
+    const out = ctx.createGain();
+    out.gain.value = 1;
+    out.connect(breatheAudio.master);
+    nodes.push(out);
+    const addLoop = (kind, build) => {
+      const src = ctx.createBufferSource();
+      src.buffer = breatheNoiseBuffer(ctx, kind);
+      src.loop = true;
+      build(src);
+      try { src.start(); } catch (_) {}
+      nodes.push(src);
+      return src;
+    };
+    const addLfo = (freq, depth, target, base) => {
+      if (base != null) target.value = base;
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      const g = ctx.createGain();
+      g.gain.value = depth;
+      osc.connect(g);
+      g.connect(target);
+      try { osc.start(); } catch (_) {}
+      nodes.push(osc, g);
+    };
+    const chain = (...items) => { for (let i = 0; i < items.length - 1; i++) items[i].connect(items[i + 1]); return items[items.length - 1]; };
+
+    if (key === 'fire') {
+      const g = ctx.createGain();
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 520;
+      chain(g, lp, out);
+      addLoop('brown', (s) => s.connect(g));
+      addLfo(0.7, 0.05, g.gain, 0.24);
+      out.gain.value = 0.85;
+      const crackle = (delay) => {
+        later(() => {
+          try {
+            const t = ctx.currentTime;
+            const src = ctx.createBufferSource(); src.buffer = breatheNoiseBuffer(ctx, 'white');
+            const bp = ctx.createBiquadFilter(); bp.type = 'bandpass';
+            bp.frequency.value = 1300 + Math.random() * 1800; bp.Q.value = 1.3;
+            const g2 = ctx.createGain();
+            const amp = 0.05 + Math.random() * 0.10;
+            g2.gain.setValueAtTime(0.0001, t);
+            g2.gain.exponentialRampToValueAtTime(amp, t + 0.006);
+            g2.gain.exponentialRampToValueAtTime(0.0001, t + 0.045 + Math.random() * 0.04);
+            chain(src, bp, g2, out);
+            src.start(t, Math.random() * 3, 0.12);
+            crackle(70 + Math.random() * 320);
+          } catch (_) { /* ignore */ }
+        }, delay);
+      };
+      crackle(140);
+    } else if (key === 'cafe') {
+      const g = ctx.createGain();
+      const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 520; bp.Q.value = 0.65;
+      chain(g, bp, out);
+      addLoop('brown', (s) => s.connect(g));
+      addLfo(0.22, 0.05, g.gain, 0.20);
+      const g2 = ctx.createGain();
+      const bp2 = ctx.createBiquadFilter(); bp2.type = 'bandpass'; bp2.frequency.value = 1200; bp2.Q.value = 0.8;
+      chain(g2, bp2, out);
+      addLoop('pink', (s) => s.connect(g2));
+      addLfo(0.13, 0.025, g2.gain, 0.08);
+      out.gain.value = 0.80;
+    } else if (key === 'keyboard') {
+      out.gain.value = 0.90;
+      const room = ctx.createGain();
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 900;
+      chain(room, lp, out);
+      addLoop('pink', (s) => s.connect(room));
+      addLfo(0.12, 0.012, room.gain, 0.04);
+      const keyClick = () => {
+        try {
+          const t = ctx.currentTime;
+          const src = ctx.createBufferSource(); src.buffer = breatheNoiseBuffer(ctx, 'white');
+          const bp = ctx.createBiquadFilter(); bp.type = 'bandpass';
+          bp.frequency.value = 1500 + Math.random() * 700; bp.Q.value = 1.1;
+          const g = ctx.createGain();
+          g.gain.setValueAtTime(0.0001, t);
+          g.gain.exponentialRampToValueAtTime(0.10 + Math.random() * 0.04, t + 0.004);
+          g.gain.exponentialRampToValueAtTime(0.0001, t + 0.028);
+          chain(src, bp, g, out);
+          src.start(t, Math.random() * 3, 0.05);
+          const osc = ctx.createOscillator(); osc.type = 'sine';
+          osc.frequency.setValueAtTime(175 + Math.random() * 30, t);
+          osc.frequency.exponentialRampToValueAtTime(85, t + 0.035);
+          const og = ctx.createGain();
+          og.gain.setValueAtTime(0.0001, t);
+          og.gain.exponentialRampToValueAtTime(0.075, t + 0.004);
+          og.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
+          chain(osc, og, out);
+          osc.start(t); osc.stop(t + 0.06);
+        } catch (_) { /* ignore */ }
+      };
+      let cluster = 0;
+      const typeTick = () => {
+        if (stopped) return;
+        keyClick();
+        cluster += 1;
+        if (cluster >= 3 + Math.floor(Math.random() * 4)) {
+          cluster = 0;
+          later(typeTick, 520 + Math.random() * 1100);
+        } else {
+          later(typeTick, 100 + Math.random() * 130);
+        }
+      };
+      later(typeTick, 380);
+    } else if (key === 'wave') {
+      const g = ctx.createGain();
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 650;
+      chain(g, lp, out);
+      addLoop('white', (s) => s.connect(g));
+      addLfo(0.10, 0.13, g.gain, 0.17);
+      const g2 = ctx.createGain();
+      const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 1400; bp.Q.value = 0.5;
+      chain(g2, bp, out);
+      addLoop('white', (s) => s.connect(g2));
+      addLfo(0.10, 0.05, g2.gain, 0.065);
+      out.gain.value = 0.80;
+    } else {
+      // 雨声：细雨底噪 + 一层柔和的沙沙声
+      const g = ctx.createGain();
+      const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 450;
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 4200;
+      chain(g, hp, lp, out);
+      addLoop('white', (s) => s.connect(g));
+      addLfo(0.08, 0.03, g.gain, 0.17);
+      const g2 = ctx.createGain();
+      const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 1300; bp.Q.value = 0.5;
+      chain(g2, bp, out);
+      addLoop('pink', (s) => s.connect(g2));
+      addLfo(0.11, 0.025, g2.gain, 0.09);
+      out.gain.value = 0.75;
+    }
+
+    return {
+      stop() {
+        stopped = true;
+        timers.forEach((id) => clearTimeout(id));
+        nodes.forEach((n) => {
+          try { if (n.stop) n.stop(); } catch (_) {}
+          try { n.disconnect(); } catch (_) {}
+        });
+      }
+    };
+  }
+
+  function breatheStopAmbient(suspend) {
+    if (breatheAudio.active) {
+      try { breatheAudio.active.stop(); } catch (_) {}
+      breatheAudio.active = null;
+    }
+    if (suspend && breatheAudio.ctx && breatheAudio.ctx.state === 'running') {
+      try { breatheAudio.ctx.suspend(); } catch (_) {}
+    }
+  }
+
+  function breatheStartAmbient() {
+    const st = S.breathe;
+    breatheStopAmbient(false);
+    const ctx = breatheAudioCtx();
+    if (!ctx) { st.audioPending = false; return; }
+    try {
+      breatheAudio.master.gain.cancelScheduledValues(ctx.currentTime);
+      breatheAudio.master.gain.setTargetAtTime(breatheVolumeGain(st.volume), ctx.currentTime, 0.04);
+    } catch (_) { breatheAudio.master.gain.value = breatheVolumeGain(st.volume); }
+    try { breatheAudio.active = breatheBuildAmbient(ctx, st.sound || 'rain'); } catch (_) { breatheAudio.active = null; }
+    const after = () => {
+      st.audioPending = ctx.state !== 'running';
+      if (S.view === 'breathe') breatheUpdateSoundUI();
+    };
+    if (ctx.state === 'suspended') {
+      try {
+        const p = ctx.resume();
+        if (p && p.then) p.then(after).catch(() => {});
+      } catch (_) {}
+    }
+    after();
+  }
+
+  function breatheAudioUnlock() {
+    const st = S.breathe;
+    if (S.view !== 'breathe' || !st.active) return;
+    const ctx = breatheAudioCtx();
+    if (!ctx || ctx.state !== 'suspended') return;
+    try {
+      const p = ctx.resume();
+      if (p && p.then) p.then(() => {
+        if (S.view !== 'breathe') return;
+        st.audioPending = false;
+        if (st.soundOn && !breatheAudio.active) breatheStartAmbient();
+        breatheUpdateSoundUI();
+      }).catch(() => {});
+    } catch (_) {}
+  }
+
+  function breathePlayPop() {
+    const ctx = breatheAudioCtx();
+    if (!ctx) return;
+    try {
+      if (ctx.state === 'suspended') {
+        const p = ctx.resume();
+        if (p && p.catch) p.catch(() => {});
+      }
+      const t = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(460 + Math.random() * 70, t);
+      osc.frequency.exponentialRampToValueAtTime(140, t + 0.09);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.16, t + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.12);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.13);
+    } catch (_) { /* ignore */ }
+  }
+
+  function breathePhaseInfo(elapsed) {
+    if (elapsed >= S.breathe.durationMin * 60) return { phase: 'done', label: '完成啦', dur: 0, left: 0, p: 1 };
+    const t = elapsed % BREATHE_CYCLE;
+    if (t < 4) return { phase: 'inhale', label: '慢慢吸气', dur: 4, left: 4 - t, p: t / 4 };
+    if (t < 8) return { phase: 'hold', label: '轻轻停住', dur: 4, left: 8 - t, p: (t - 4) / 4 };
+    return { phase: 'exhale', label: '慢慢呼气', dur: 6, left: 14 - t, p: (t - 8) / 6 };
+  }
+
+  function breatheBubbleLabel() {
+    const n = S.breathe.popped.size;
+    if (n <= 0) return '点一个泡泡，听听“啵”';
+    if (n >= 50) return '一整张都捏完啦';
+    return `已经“啵”了 ${n} 下`;
+  }
+
+  function breatheCurrentSound() {
+    return BREATHE_SOUNDS.find((s) => s.key === S.breathe.sound) || BREATHE_SOUNDS[0];
+  }
+
+  function breatheUpdateSoundUI() {
+    const st = S.breathe;
+    const row = $('#breatheSoundRow');
+    if (row) {
+      $$('.breathe-sound-btn', row).forEach((b) => b.classList.toggle('on', !!st.soundOn && b.dataset.sound === st.sound));
+    }
+    const txt = $('#breatheNowText');
+    if (txt) {
+      const meta = breatheCurrentSound();
+      txt.textContent = !st.soundOn ? '已静音 · 点一个声音播放' : (st.audioPending ? '点一下页面播放 · ' + meta.name : '正在播放 · ' + meta.name);
+    }
+    const card = $('#breatheSoundCard');
+    if (card) card.classList.toggle('is-playing', !!st.soundOn && !st.audioPending && !!breatheAudio.active);
+  }
+
+  function breatheUpdateBubbleUI() {
+    const el = $('#breatheBubbleCount');
+    if (el) el.textContent = breatheBubbleLabel();
+  }
+
+  function breatheUpdateActionUI() {
+    const el = $('#breatheActionText');
+    if (!el) return;
+    el.textContent = BREATHE_ACTIONS[S.breathe.actionIdx % BREATHE_ACTIONS.length] || BREATHE_ACTIONS[0];
+    el.classList.remove('breathe-action-anim');
+    void el.offsetWidth;
+    el.classList.add('breathe-action-anim');
+  }
+
+  function breatheSyncControls() {
+    const st = S.breathe;
+    const btn = $('#breatheToggleBtn');
+    if (btn) {
+      let icon = 'b-play';
+      let text = '开始';
+      if (st.done) { icon = 'refresh'; text = '再来一轮'; }
+      else if (st.running) { icon = 'b-pause'; text = '暂停'; }
+      else if (st.elapsed > 0) { icon = 'b-play'; text = '继续'; }
+      btn.innerHTML = `${ic(icon)}<span>${text}</span>`;
+    }
+    $$('.breathe-seg-btn').forEach((b) => b.classList.toggle('on', Number(b.dataset.min) === Number(st.durationMin)));
+    const kicker = $('#breatheKicker');
+    if (kicker) kicker.textContent = st.done ? '做得很好，休息一下' : (st.running ? '跟我一起呼吸' : '慢慢来，不着急');
+    breatheUpdateSoundUI();
+  }
+
+  function breathePaintTimer(force) {
+    const st = S.breathe;
+    if (!st.active) return;
+    const info = breathePhaseInfo(st.elapsed);
+    const label = $('#breathePhaseLabel');
+    const num = $('#breathePhaseNum');
+    const unit = $('#breathePhaseUnit');
+    const ring = $('#breatheRing');
+    if (!ring) return;
+    let deg = 0;
+    let scale = 1;
+    if (info.phase === 'done') {
+      deg = 360; scale = 1;
+    } else if (info.phase === 'inhale') {
+      deg = info.p * 360; scale = 0.84 + 0.16 * info.p;
+    } else if (info.phase === 'hold') {
+      deg = 360; scale = 1;
+    } else {
+      deg = (1 - info.p) * 360; scale = 1 - 0.16 * info.p;
+    }
+    const styleKey = `${Math.round(deg)}|${scale.toFixed(3)}|${info.phase}|${Math.ceil(info.left)}`;
+    if (!force && st._paintKey === styleKey) return;
+    st._paintKey = styleKey;
+    ring.style.setProperty('--deg', `${deg.toFixed(1)}deg`);
+    ring.style.setProperty('--ring-scale', scale.toFixed(3));
+    if (label) label.textContent = info.label;
+    if (num) num.textContent = info.phase === 'done' ? '✓' : String(Math.max(1, Math.ceil(info.left)));
+    if (unit) unit.textContent = info.phase === 'done' ? '这次呼吸' : '秒';
+    $$('.breathe-step').forEach((el) => el.classList.toggle('on', info.phase !== 'done' && el.dataset.phase === info.phase));
+  }
+
+  function breatheLoop(ts) {
+    const st = S.breathe;
+    if (!st.active || S.view !== 'breathe' || !st.running) { st.raf = 0; return; }
+    if (!st.lastTs) st.lastTs = ts;
+    let dt = (ts - st.lastTs) / 1000;
+    st.lastTs = ts;
+    if (!Number.isFinite(dt) || dt < 0) dt = 0;
+    if (dt > 0.25) dt = 0.25;
+    st.elapsed += dt;
+    const total = st.durationMin * 60;
+    if (st.elapsed >= total) {
+      st.elapsed = total;
+      st.done = true;
+      st.running = false;
+      st.lastTs = 0;
+      st.raf = 0;
+      breathePaintTimer(true);
+      breatheSyncControls();
+      toast('这一轮呼吸完成了，辛苦了', 'ok', 2200);
+      return;
+    }
+    breathePaintTimer(false);
+    st.raf = requestAnimationFrame(breatheLoop);
+  }
+
+  function breatheStartLoop() {
+    const st = S.breathe;
+    if (st.raf) cancelAnimationFrame(st.raf);
+    st.lastTs = 0;
+    st.raf = requestAnimationFrame(breatheLoop);
+  }
+
+  function breatheEnter() {
+    const st = S.breathe;
+    st.active = true;
+    st.durationMin = (st.durationMin === 1 || st.durationMin === 3) ? st.durationMin : 3;
+    st.sound = BREATHE_SOUNDS.some((s) => s.key === st.sound) ? st.sound : 'rain';
+    st.volume = typeof st.volume === 'number' ? clamp(Math.round(st.volume), 0, 100) : 60;
+    st.elapsed = 0;
+    st.done = false;
+    st.running = true;
+    st.lastTs = 0;
+    st._paintKey = '';
+    st.popped = new Set();
+    st.soundOn = true;
+    st.audioPending = false;
+    breatheStartAmbient();
+    breatheStartLoop();
+  }
+
+  function breatheLeave() {
+    const st = S.breathe;
+    st.active = false;
+    st.running = false;
+    st.lastTs = 0;
+    if (st.raf) cancelAnimationFrame(st.raf);
+    st.raf = 0;
+    breatheStopAmbient(true);
+  }
+
+  function breatheToggle() {
+    const st = S.breathe;
+    if (!st.active) return;
+    if (st.done) {
+      st.elapsed = 0; st.done = false; st.running = true; st.lastTs = 0; st._paintKey = '';
+      breathePaintTimer(true);
+      breatheSyncControls();
+      breatheStartLoop();
+      return;
+    }
+    if (st.running) {
+      st.running = false;
+      st.lastTs = 0;
+      if (st.raf) cancelAnimationFrame(st.raf);
+      st.raf = 0;
+      breatheSyncControls();
+    } else {
+      st.running = true;
+      st.lastTs = 0;
+      breatheSyncControls();
+      breatheStartLoop();
+    }
+  }
+
+  function breatheSetDuration(min) {
+    const st = S.breathe;
+    if (min !== 1 && min !== 3) return;
+    if (st.durationMin === min && !st.done) return;
+    st.durationMin = min;
+    st.elapsed = 0;
+    st.done = false;
+    st.running = true;
+    st.lastTs = 0;
+    st._paintKey = '';
+    breathePaintTimer(true);
+    breatheSyncControls();
+    breatheStartLoop();
+  }
+
+  function breathePickSound(key) {
+    const st = S.breathe;
+    if (!BREATHE_SOUNDS.some((s) => s.key === key)) return;
+    if (st.soundOn && st.sound === key) {
+      st.soundOn = false;
+      breatheStopAmbient(false);
+      breatheUpdateSoundUI();
+      return;
+    }
+    st.sound = key;
+    st.soundOn = true;
+    breatheStartAmbient();
+    breatheUpdateSoundUI();
+  }
+
+  function breatheSetVolume(val) {
+    const st = S.breathe;
+    st.volume = clamp(Math.round(Number(val) || 0), 0, 100);
+    const fill = $('#breatheVolFill');
+    const dot = $('#breatheVolDot');
+    const txt = $('#breatheVolText');
+    if (fill) fill.style.width = st.volume + '%';
+    if (dot) dot.style.left = st.volume + '%';
+    if (txt) txt.textContent = st.volume + '%';
+    if (breatheAudio.ctx && breatheAudio.master) {
+      try { breatheAudio.master.gain.setTargetAtTime(breatheVolumeGain(st.volume), breatheAudio.ctx.currentTime, 0.04); } catch (_) {}
+    }
+  }
+
+  function breathePopBubble(idx, el) {
+    const st = S.breathe;
+    const i = Number(idx);
+    if (!Number.isInteger(i) || i < 0 || i >= 50 || st.popped.has(i)) return;
+    st.popped.add(i);
+    if (el) {
+      el.classList.add('popped', 'pop-anim');
+      el.setAttribute('aria-pressed', 'true');
+      setTimeout(() => { if (el) el.classList.remove('pop-anim'); }, 280);
+    }
+    breathePlayPop();
+    breatheUpdateBubbleUI();
+  }
+
+  function breatheRefreshBubbles() {
+    S.breathe.popped = new Set();
+    $$('.breathe-bubble').forEach((b) => {
+      b.classList.remove('popped', 'pop-anim');
+      b.setAttribute('aria-pressed', 'false');
+    });
+    breatheUpdateBubbleUI();
+  }
+
+  function breatheNextAction() {
+    const st = S.breathe;
+    st.actionIdx = (st.actionIdx + 1) % BREATHE_ACTIONS.length;
+    breatheUpdateActionUI();
+  }
+
+  function breatheHeroCopyHtml(mobile) {
+    const now = new Date();
+    const hm = `${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
+    const tag = mobile ? '微休息' : '1 分钟微休息';
+    const sub = mobile ? '不用完成什么，待一会儿就好。' : '不用完成什么，挑一件想做的，待一会儿就好。';
+    return `<div class="breathe-hero-copy">
+      <div class="breathe-eyebrow"><span class="breathe-time-chip">${ic('clock')}${hm} · 工作间隙</span><span class="breathe-tag-soft">${tag}</span></div>
+      <h1>先停一下，<br>把肩膀放下来</h1>
+      <p class="breathe-hero-sub">${sub}</p>
+    </div>`;
+  }
+
+  function renderBreathe() {
+    renderChrome();
+    if (!S.breathe.active) breatheEnter();
+    const st = S.breathe;
+    const poppedCount = st.popped.size;
+    const bubbles = Array.from({ length: 50 }, (_, i) => `<button type="button" class="breathe-bubble${st.popped.has(i) ? ' popped' : ''}" data-action="bubble-pop" data-idx="${i}" aria-label="泡泡 ${i + 1}" aria-pressed="${st.popped.has(i) ? 'true' : 'false'}"></button>`).join('');
+    const soundBtns = BREATHE_SOUNDS.map((s) => `<button type="button" class="breathe-sound-btn${st.soundOn && st.sound === s.key ? ' on' : ''}" data-action="sound-pick" data-sound="${s.key}">${ic(s.icon)}<span>${s.label}</span></button>`).join('');
+    const actionText = BREATHE_ACTIONS[st.actionIdx % BREATHE_ACTIONS.length] || BREATHE_ACTIONS[0];
+    const logoHtml = `<div class="logo"><svg viewBox="0 0 24 24"><path d="M5 16.5 12 5l7 11.5"/><path d="M8.5 17h7"/></svg></div>`;
+
+    $('#view').innerHTML = `<div class="breathe-page">
+      <header class="breathe-mobile-top">
+        ${logoHtml}
+        <div class="breathe-mobile-title">喘口气</div>
+        <span class="breathe-mobile-tag">1 分钟微休息</span>
+        <button type="button" class="breathe-mobile-close" data-action="breathe-close" aria-label="关闭">${ic('x')}</button>
+      </header>
+      <div class="breathe-mobile-content">
+        <section class="breathe-mobile-hero">
+          <img src="${BREATHE_ASSET_BASE}nook_wide.jpg" alt="窗边解压角与小熊">
+          <div class="breathe-mobile-veil"></div>
+          ${breatheHeroCopyHtml(true)}
+          <div class="breathe-speech">${ic('leaf')}我陪你发会儿呆～</div>
+        </section>
+        <div class="breathe-stage">
+          <section class="breathe-scene">
+            <img class="breathe-nook" src="${BREATHE_ASSET_BASE}nook.jpg" alt="窗边解压角与小熊">
+            <div class="breathe-veil"></div>
+            ${breatheHeroCopyHtml(false)}
+            <div class="breathe-speech">${ic('leaf')}我陪你发会儿呆～</div>
+            <div class="breathe-scene-note">${ic('leaf')}不记录 · 不提醒 · 不打卡，随时可以关掉</div>
+          </section>
+          <section class="breathe-tray">
+            <div class="breathe-tray-head">
+              <div class="breathe-tray-icon">${ic('wind')}</div>
+              <div class="breathe-tray-name"><b>解压小抽屉</b><span>挑一件想做的，不用每样都来</span></div>
+              <span class="breathe-tray-pill">${ic('clock')}1 分钟就够</span>
+            </div>
+            <div class="breathe-tray-body">
+              <div class="breathe-tool-card breathe-card">
+                <div class="breathe-ring-wrap">
+                  <div class="breathe-ring-halo"></div>
+                  <div class="breathe-ring-orbit"></div>
+                  <div class="breathe-ring" id="breatheRing">
+                    <div class="breathe-ring-inner">
+                      <span class="breathe-ring-label" id="breathePhaseLabel">慢慢吸气</span>
+                      <span class="breathe-ring-num" id="breathePhaseNum">4</span>
+                      <span class="breathe-ring-unit" id="breathePhaseUnit">秒</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="breathe-info">
+                  <div class="breathe-kicker" id="breatheKicker">跟我一起呼吸</div>
+                  <h3>把节奏慢下来</h3>
+                  <div class="breathe-sub">4-4-6 呼吸 · 跟着圆圈慢慢来</div>
+                  <div class="breathe-steps">
+                    <span class="breathe-step on" data-phase="inhale">吸气 4</span>
+                    <span class="breathe-step" data-phase="hold">停 4</span>
+                    <span class="breathe-step" data-phase="exhale">呼气 6</span>
+                  </div>
+                  <div class="breathe-foot">
+                    <div class="breathe-seg" role="group" aria-label="呼吸时长">
+                      <button type="button" class="breathe-seg-btn${st.durationMin === 1 ? ' on' : ''}" data-action="breathe-duration" data-min="1">1 分钟</button>
+                      <button type="button" class="breathe-seg-btn${st.durationMin === 3 ? ' on' : ''}" data-action="breathe-duration" data-min="3">3 分钟</button>
+                    </div>
+                    <button type="button" class="breathe-btn" id="breatheToggleBtn" data-action="breathe-toggle">${ic('b-pause')}<span>暂停</span></button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="breathe-tool-card breathe-bubble-card">
+                <div class="breathe-tool-head">
+                  <div class="breathe-head-icon">${ic('bubble')}</div>
+                  <b>捏泡泡纸</b>
+                  <div class="breathe-head-count">
+                    <em id="breatheBubbleCount">${breatheBubbleLabel()}</em>
+                    <button type="button" class="breathe-mini-link" data-action="bubble-refresh">${ic('refresh')}换一张</button>
+                  </div>
+                </div>
+                <div class="breathe-bubble-grid">${bubbles}</div>
+              </div>
+
+              <div class="breathe-tool-card breathe-sound-card${st.soundOn ? ' is-playing' : ''}" id="breatheSoundCard">
+                <div class="breathe-tool-head">
+                  <div class="breathe-head-icon">${ic('volume')}</div>
+                  <b>听点动静</b>
+                  <span class="breathe-now-playing"><i></i><span id="breatheNowText">正在播放 · 小雨落在窗台</span></span>
+                </div>
+                <div class="breathe-sound-row" id="breatheSoundRow">${soundBtns}</div>
+                <div class="breathe-volume-row">
+                  ${ic('volume')}
+                  <div class="breathe-vol-track">
+                    <div class="breathe-vol-fill" id="breatheVolFill" style="width:${st.volume}%"></div>
+                    <div class="breathe-vol-dot" id="breatheVolDot" style="left:${st.volume}%"></div>
+                    <input class="breathe-vol-range" id="breatheVolRange" type="range" min="0" max="100" step="1" value="${st.volume}" aria-label="音量">
+                  </div>
+                  <span class="breathe-vol-text" id="breatheVolText">${st.volume}%</span>
+                </div>
+              </div>
+
+              <div class="breathe-tool-card breathe-action-card">
+                <div class="breathe-action-icon">${ic('leaf')}</div>
+                <div class="breathe-action-copy">
+                  <div class="breathe-action-label">抽到一个 10 秒小动作</div>
+                  <div class="breathe-action-text" id="breatheActionText">${esc(actionText)}</div>
+                </div>
+                <button type="button" class="breathe-action-btn" data-action="action-next">${ic('refresh')}换一个</button>
+              </div>
+            </div>
+            <div class="breathe-tray-foot">${ic('leaf')}今天也可以，什么都不做。</div>
+          </section>
+        </div>
+        <div class="breathe-mobile-foot">${ic('leaf')}今天也可以，什么都不做。</div>
+      </div>
+    </div>`;
+
+    breatheSyncControls();
+    breathePaintTimer(true);
+    breatheUpdateBubbleUI();
+    breatheUpdateSoundUI();
+    if (st.running && !st.raf) breatheStartLoop();
   }
 
   /* ===================== 工时 ===================== */
@@ -4103,6 +5229,31 @@
       case 'toggle-issues-expand': S.issuesExpanded = !S.issuesExpanded; renderToday(); break;
       case 'toggle-project-priority': toggleProjectPriority(id); break;
       case 'add-draft-photos': { const ownerId = id || S.selectedDraftId; if (!findDraft(ownerId)) break; pickPhotos((photos) => appendPhotos('draft', ownerId, photos)); break; }
+      case 'diary-set-mood': diarySetMood(el.dataset.mood || 'happy'); break;
+      case 'diary-select-date': diarySelectDate(el.dataset.date, { closeModal: true }); break;
+      case 'diary-month-prev': shiftDiaryMonth(-1); break;
+      case 'diary-month-next': shiftDiaryMonth(1); break;
+      case 'diary-add-photo': pickPhotos((photos) => { const d = diaryEnsureEntry(diarySelectedDate()); appendPhotos('diary', d.id, photos); }); break;
+      case 'diary-add-luck': diaryInsertLuck(); break;
+      case 'diary-save': {
+        const d = diaryByDate(diarySelectedDate());
+        if (!diaryHasSubstance(d)) { const ta = $('#diaryContent'); if (ta) ta.focus(); toast('先写点什么，再收进随心吧'); break; }
+        renderDiary(); scheduleSave(true); toast('已收进随心', 'ok'); break;
+      }
+      case 'diary-delete': {
+        const date = diarySelectedDate();
+        if (!diaryEntries().some((d) => d.date === date)) break;
+        confirmDialog({ title: '删除这篇随心', message: '这一天的日记和照片会一起删除，删除后不能恢复。', okText: '删除', onOk() { S.ws.diaries = diaryEntries().filter((d) => d.date !== date); S.diaryMoodDraft = null; scheduleSave(true); renderDiary(); toast('已删除'); } });
+        break;
+      }
+      case 'diary-all': openDiaryAll(); break;
+      case 'breathe-toggle': breatheToggle(); break;
+      case 'breathe-duration': breatheSetDuration(Number(el.dataset.min)); break;
+      case 'breathe-close': go(S.breatheReturn || 'today'); break;
+      case 'bubble-pop': breathePopBubble(el.dataset.idx, el); break;
+      case 'bubble-refresh': breatheRefreshBubbles(); break;
+      case 'sound-pick': breathePickSound(el.dataset.sound); break;
+      case 'action-next': breatheNextAction(); break;
       case 'add-doc-photos': { const ownerId = id || S.selectedDocId; if (!findDoc(ownerId)) break; pickPhotos((photos) => appendPhotos('doc', ownerId, photos)); break; }
       case 'view-photo': { const ph = findPhoto(el.dataset.kind, el.dataset.owner, el.dataset.photo); if (ph) openPhotoLightbox(ph); break; }
       case 'remove-photo': requestRemovePhoto(el.dataset.kind, el.dataset.owner, el.dataset.photo); break;
@@ -4209,6 +5360,7 @@
 
   function bindEvents() {
     document.addEventListener('click', (e) => {
+      if (S.view === 'breathe') breatheAudioUnlock();
       if (e.target.classList && e.target.classList.contains('mobile-sheet-mask')) { closeMobileSheet(); return; }
       const sheetClose = e.target.closest('[data-mobile-sheet-close]');
       if (sheetClose) { closeMobileSheet(); return; }
@@ -4239,7 +5391,10 @@
       else if (t.id === 'docContent') updateDocFromInput('content', t.value);
       else if (t.id === 'draftTitle') updateDraftFromInput('title', t.value);
       else if (t.id === 'draftContent') updateDraftFromInput('content', t.value);
+      else if (t.id === 'diaryTitle') updateDiaryFromInput('title', t.value);
+      else if (t.id === 'diaryContent') updateDiaryFromInput('content', t.value);
       else if (t.id === 'chatDraft') S.chatDraft = t.value;
+      else if (t.id === 'breatheVolRange') breatheSetVolume(t.value);
       else if (t.matches && t.matches('input[data-goal-range]')) {
         const g = findGoal(t.dataset.goalRange); if (!g) return;
         const pct = clamp(Math.round(Number(t.value) || 0), 0, 100);
@@ -4292,6 +5447,7 @@
     document.addEventListener('keydown', (e) => {
       const t = e.target;
       if (e.key === 'Escape') {
+        if (S.view === 'breathe' && window.matchMedia && window.matchMedia('(max-width:960px)').matches) { go(S.breatheReturn || 'today'); return; }
         if (S.mobileSheet) { closeMobileSheet(); return; }
         const lb = document.getElementById('photoLightbox');
         if (lb && lb.classList.contains('open')) { lb.classList.remove('open'); return; }

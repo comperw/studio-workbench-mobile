@@ -10,10 +10,10 @@
   const DEFAULT_REPO = 'comperw/WorkSpace';
   const DEFAULT_BRANCH = 'main';
   const DEFAULT_PATH = 'workspace.json';
-  const VERSION = '1.3.2';
-  const COLLECTION_KEYS = ['tasks', 'projects', 'docs', 'drafts', 'analytics', 'schedules', 'quotes', 'assets', 'goals', 'issues'];
+  const VERSION = '1.5.0';
+  const COLLECTION_KEYS = ['tasks', 'projects', 'docs', 'drafts', 'diaries', 'analytics', 'schedules', 'quotes', 'assets', 'goals', 'issues'];
   const EMPTY_BASE = {
-    schema: 1, meta: {}, ui: {}, tasks: [], projects: [], docs: [], drafts: [], analytics: [],
+    schema: 1, meta: {}, ui: {}, tasks: [], projects: [], docs: [], drafts: [], diaries: [], analytics: [],
     schedules: [], quotes: [], assets: [], goals: [], issues: [], time: { running: null, sessions: [] }, ai: { messages: [] }
   };
 
@@ -136,7 +136,7 @@
     if (ws.time.running === undefined) ws.time.running = null;
     ws.ai = Object.assign({ messages: [] }, ws.ai || {});
     if (!Array.isArray(ws.ai.messages)) ws.ai.messages = [];
-    ['tasks', 'projects', 'docs', 'drafts', 'analytics', 'schedules', 'quotes', 'assets', 'goals', 'issues'].forEach((k) => {
+    ['tasks', 'projects', 'docs', 'drafts', 'diaries', 'analytics', 'schedules', 'quotes', 'assets', 'goals', 'issues'].forEach((k) => {
       if (!Array.isArray(ws[k])) ws[k] = [];
     });
     ws.projects.forEach((p) => { if (p && typeof p === 'object') p.priority = !!p.priority; });
@@ -207,6 +207,36 @@
     ['docs', 'drafts', 'analytics'].forEach((k) => {
       ws[k].forEach((rec) => { if (rec && typeof rec === 'object' && !Array.isArray(rec.photos)) rec.photos = []; });
     });
+    // 随心（日记本）：与电脑端同规则，按日期保存心情、正文和照片
+    const cleanDiaries = [];
+    ws.diaries.forEach((d) => {
+      if (!d || typeof d !== 'object') return;
+      const date = String(d.date || '').trim().slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
+      const title = String(d.title || '').trim();
+      const content = String(d.content || '');
+      const photos = (Array.isArray(d.photos) ? d.photos : []).filter((ph) => ph && typeof ph === 'object' && ph.data).map((ph) => ({
+        id: String(ph.id || uid('ph')),
+        name: String(ph.name || '照片'),
+        data: ph.data,
+        width: Number(ph.width) || 0,
+        height: Number(ph.height) || 0,
+        createdAt: String(ph.createdAt || nowIso())
+      }));
+      if (!title && !content.trim() && !photos.length) return;
+      const created = String(d.createdAt || nowIso());
+      cleanDiaries.push({
+        id: String(d.id || uid('dr')),
+        date,
+        title,
+        content,
+        mood: ['happy', 'calm', 'tired', 'joy'].includes(d.mood) ? d.mood : 'happy',
+        photos,
+        createdAt: created,
+        updatedAt: String(d.updatedAt || created)
+      });
+    });
+    ws.diaries = cleanDiaries;
     ws.analytics.forEach((rec) => {
       if (rec && typeof rec === 'object') {
         const a = rec.account;
@@ -237,6 +267,7 @@
       projects: w.projects || [],
       docs: w.docs || [],
       drafts: w.drafts || [],
+      diaries: w.diaries || [],
       analytics: w.analytics || [],
       schedules: w.schedules || [],
       quotes: w.quotes || [],

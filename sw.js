@@ -1,18 +1,22 @@
 /* WorkSpace · 手机端 Service Worker
  * 只缓存页面外壳，保证离线也能打开；业务数据由 gh-adapter.js 存在 IndexedDB。
  */
-const CACHE = 'workspace-mobile-v1.3.2';
+const CACHE = 'workspace-mobile-v1.5.0';
 const SHELL = [
   './',
   './index.html',
-  './styles.css?v=1.3.2',
+  './styles.css?v=1.5.0',
   './standalone.css',
-  './app.js?v=1.3.2',
-  './gh-adapter.js?v=1.3.2',
+  './app.js?v=1.5.0',
+  './gh-adapter.js?v=1.5.0',
   './manifest.webmanifest',
   './icons/icon-180.png',
   './icons/icon-192.png',
-  './icons/icon-512.png'
+  './icons/icon-512.png',
+  './assets/diary/bear.png',
+  './assets/diary/desk.jpg',
+  './assets/breathe/nook.jpg',
+  './assets/breathe/nook_wide.jpg'
 ];
 
 self.addEventListener('install', (event) => {
