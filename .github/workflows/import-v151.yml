@@ -1,0 +1,41 @@
+name: Import PWA v1.5.1
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/import-v151.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download and unpack
+        run: |
+          set -e
+          curl -L --fail -o /tmp/pwa.zip "https://aka.doubaocdn.com/s/SwfHkyt7aD"
+          rm -rf /tmp/pwa && mkdir -p /tmp/pwa
+          unzip -q /tmp/pwa.zip -d /tmp/pwa
+          rm -rf /tmp/pwa/studio-workbench-mobile/.github
+          cp -a /tmp/pwa/studio-workbench-mobile/. .
+          ls -la
+
+      - name: Commit files
+        run: |
+          set -e
+          git config user.name "workbench-deploy"
+          git config user.email "workbench-deploy@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "no changes"
+          else
+            git commit -m "PWA v1.5.1: 修复随心日记手机端输入区高度"
+            git push
+          fi
