@@ -1,0 +1,70 @@
+name: Import PWA v1.5.0
+
+on:
+  push:
+    paths:
+      - '.github/workflows/import-v150.yml'
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: import-v150
+  cancel-in-progress: true
+
+jobs:
+  import-and-deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download and apply package
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://aka.doubaocdn.com/s/56Dkm26E6I" -o /tmp/pwa.zip
+          rm -rf /tmp/pwa && mkdir -p /tmp/pwa
+          unzip -q /tmp/pwa.zip -d /tmp/pwa
+          cp -r /tmp/pwa/studio-workbench-mobile/. .
+          ls -la
+
+      - name: Commit files
+        run: |
+          set -euo pipefail
+          git config user.name "workbench-deploy"
+          git config user.email "workbench-deploy@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then echo "no content changes"; else git commit -m "PWA v1.5.0: 喘口气解压角 + 随心日记"; git push; fi
+
+      - name: Stage static site
+        run: |
+          rm -rf _site
+          mkdir -p _site
+          cp -r index.html styles.css standalone.css app.js gh-adapter.js manifest.webmanifest sw.js icons assets _site/
+          ls -la _site
+
+      - name: Enable GitHub Pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/pages" -f build_type=workflow >/dev/null 2>&1 || true
+          gh api -X PUT "repos/${GITHUB_REPOSITORY}/pages" -f build_type=workflow >/dev/null 2>&1 || true
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
