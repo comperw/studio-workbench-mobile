@@ -1920,8 +1920,9 @@ body.view-diary .content{background:radial-gradient(circle at 88% 0%, rgba(255,2
   .diary-mood-chip svg{width:15px;height:15px;}
   .diary-paper{margin-top:8px;border-radius:10px;background-image:repeating-linear-gradient(to bottom, transparent 0, transparent 23px, #EFE3D8 23px, #EFE3D8 24px);background-position:0 9px;}
   .diary-paper::before{left:13px;}
-  .diary-paper-inner{gap:8px;padding:8px 9px 3px 22px;min-height:158px;}
-  .diary-textarea{font-size:11.5px;line-height:24px;letter-spacing:.01em;}
+  .diary-paper-inner{gap:8px;padding:8px 9px 3px 22px;min-height:240px;}
+  .diary-textarea{height:auto;align-self:stretch;font-size:11.5px;line-height:24px;letter-spacing:.01em;}
+  .diary-side{justify-content:center;}
   .diary-textarea::placeholder{font-size:10.5px;}
   .diary-side{width:82px;padding-top:5px;gap:4px;}
   .diary-polaroid{width:82px;padding:5px 5px 4px;box-shadow:0 5px 10px rgba(141,96,58,.13);}
