@@ -1,0 +1,55 @@
+name: zhixia-room-v152
+on:
+  push:
+    paths:
+      - '.github/workflows/zhixia-room-v152.yml'
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch v1.5.2 files
+        run: |
+          set -euo pipefail
+          mkdir -p assets/zhixia/states
+          curl -fsSL --retry 4 --retry-delay 3 -o zhixia_room.js 'https://aka.doubaocdn.com/s/U3AlWXdj4Y'
+          curl -fsSL --retry 4 --retry-delay 3 -o zhixia_room.css 'https://aka.doubaocdn.com/s/Ey7Ak6tmf2'
+          curl -fsSL --retry 4 --retry-delay 3 -o app.js 'https://aka.doubaocdn.com/s/O2hDZtwsqs'
+          curl -fsSL --retry 4 --retry-delay 3 -o index.html 'https://aka.doubaocdn.com/s/bAY2ZTfouB'
+          curl -fsSL --retry 4 --retry-delay 3 -o sw.js 'https://aka.doubaocdn.com/s/eLmdQ25BVe'
+          curl -fsSL --retry 4 --retry-delay 3 -o gh-adapter.js 'https://aka.doubaocdn.com/s/Fr0XVwwvJe'
+          curl -fsSL --retry 4 --retry-delay 3 -o README.md 'https://aka.doubaocdn.com/s/9p2LrzVGx7'
+          curl -fsSL --retry 4 --retry-delay 3 -o assets/zhixia/states/work.webp 'https://aka.doubaocdn.com/s/sMBWmpx1CS'
+          curl -fsSL --retry 4 --retry-delay 3 -o assets/zhixia/states/empty.webp 'https://aka.doubaocdn.com/s/kLaZ2V95NN'
+          curl -fsSL --retry 4 --retry-delay 3 -o assets/zhixia/states/nap.webp 'https://aka.doubaocdn.com/s/OHp7rXfljf'
+          curl -fsSL --retry 4 --retry-delay 3 -o assets/zhixia/states/bedphone.webp 'https://aka.doubaocdn.com/s/sevVFcnSTK'
+          curl -fsSL --retry 4 --retry-delay 3 -o assets/zhixia/states/bedsleep.webp 'https://aka.doubaocdn.com/s/IkfWfpApuV'
+          curl -fsSL --retry 4 --retry-delay 3 -o assets/zhixia/states/stretch.webp 'https://aka.doubaocdn.com/s/7JiXO5dWjt'
+          curl -fsSL --retry 4 --retry-delay 3 -o assets/zhixia/states/cat.webp 'https://aka.doubaocdn.com/s/4q6fPvXrUn'
+          sha256sum -c <<'SUMS'
+          d02b61a98fac7011a37d5600083427ed92bb1349066f2e17a7f1249d6718bbe2  app.js
+          757fa042fab0fefcee961952db6a5f91290f95dfa0ea850e71a78ef82c0dfd09  index.html
+          cc779f5d805ff8fe55312524cf938d1994dedca9c776f94a83a66b49e23b40e1  sw.js
+          86c8cb789f22b972132ce6235e869939809797b83c14bcba5c0b8ba5d96021a7  gh-adapter.js
+          30da78a092dca9cc140c42ef5803dffb7d4349bcc6566d0a6a660b33473b40f7  README.md
+          440983748dafa5c4708255824fa3f2e318775f306dbc26d528f2403e3bac8304  zhixia_room.js
+          88578124c061105a6c20650165254d945e7fceac6f02b1d3349b31c7e07873dc  zhixia_room.css
+          16ea8de46bc71c33b26934d1d760dbe3328518ccdca843429b7949fe4b1da081  assets/zhixia/states/work.webp
+          4d825608b64aa56fdc768e6cec5937c5c4599b979b7db5eec8c644df21cf64fc  assets/zhixia/states/empty.webp
+          f76405831dfaed880094f3d30985d097a5c57adb44ef1e0b1af5bae334e5ea72  assets/zhixia/states/nap.webp
+          0190571d8bfc45068b50f948d145a096c3fa8c90971ae6d2fe772ea8208fd3e2  assets/zhixia/states/bedphone.webp
+          05921930100ccea16b2f83a50576deec4ddb2a9444f70f06e2975efd73731b71  assets/zhixia/states/bedsleep.webp
+          af251e03ca0f0b06bb27b197f940279f29002ee530914f570ca35deebed224f7  assets/zhixia/states/stretch.webp
+          b394820a9aba191d265fc6f043babc44a96943e9c52c89e60f3d15063d83936a  assets/zhixia/states/cat.webp
+          SUMS
+          file assets/zhixia/states/*.webp
+      - name: Commit and push
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git commit -m 'v1.5.2: 知夏的小房间动态版（手机端）'
+          git push
