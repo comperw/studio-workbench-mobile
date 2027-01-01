@@ -10,7 +10,7 @@
   const DEFAULT_REPO = 'comperw/WorkSpace';
   const DEFAULT_BRANCH = 'main';
   const DEFAULT_PATH = 'workspace.json';
-  const VERSION = '1.5.1';
+  const VERSION = '1.5.2';
   const COLLECTION_KEYS = ['tasks', 'projects', 'docs', 'drafts', 'diaries', 'analytics', 'schedules', 'quotes', 'assets', 'goals', 'issues'];
   const EMPTY_BASE = {
     schema: 1, meta: {}, ui: {}, tasks: [], projects: [], docs: [], drafts: [], diaries: [], analytics: [],

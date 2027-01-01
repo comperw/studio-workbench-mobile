@@ -1,0 +1,77 @@
+/* ===== 知夏的小房间 · 动态版（作息 + 微动效）===== */
+.zhixia-room{margin:5px 0 0;pointer-events:none;user-select:none;flex:none;}
+.zxr{position:relative;width:100%;display:flex;justify-content:center;}
+.zxr-stage{position:relative;width:100%;max-width:520px;aspect-ratio:1300 / 574;}
+
+/* 状态图层（同一构图，交叉淡入淡出） */
+.zxr-layer{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;opacity:0;transition:opacity .55s ease;pointer-events:none;user-select:none;-webkit-user-drag:none;}
+.zxr-layer.on{opacity:1;}
+
+/* 窗外斜阳微光 */
+.zxr-sun{position:absolute;left:30%;top:13%;width:23%;height:32%;overflow:hidden;mix-blend-mode:soft-light;opacity:.55;pointer-events:none;border-radius:8px;}
+.zxr-sun::before{content:"";position:absolute;left:-40%;top:-30%;width:80%;height:180%;background:linear-gradient(100deg,rgba(255,255,255,0) 20%,rgba(255,255,255,.85) 50%,rgba(255,255,255,0) 80%);transform:skewX(-14deg);animation:zxrSun 9s ease-in-out infinite;}
+@keyframes zxrSun{0%,100%{transform:translateX(0) skewX(-14deg);opacity:.35;}50%{transform:translateX(140%) skewX(-14deg);opacity:.8;}}
+
+/* 夜晚罩层（睡觉时压暗成夜色；用房间轮廓做遮罩，不染到卡片白底） */
+.zxr-tint{position:absolute;inset:0;background:linear-gradient(180deg,rgba(16,26,64,.62) 0%,rgba(22,32,74,.48) 55%,rgba(26,34,78,.42) 100%);mix-blend-mode:multiply;opacity:0;transition:opacity 1.4s ease;pointer-events:none;
+  -webkit-mask-image:url('./assets/zhixia/states/empty.webp');mask-image:url('./assets/zhixia/states/empty.webp');
+  -webkit-mask-size:100% 100%;mask-size:100% 100%;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;}
+.zxr[data-act="bedsleep"] .zxr-tint{opacity:1;}
+
+/* 台灯光晕呼吸 */
+.zxr-glow{position:absolute;left:54%;top:19%;width:17%;height:34%;background:radial-gradient(closest-side,rgba(255,208,116,.55) 0%,rgba(255,208,116,.24) 46%,rgba(255,208,116,0) 100%);animation:zxrGlow 3.8s ease-in-out infinite;pointer-events:none;}
+@keyframes zxrGlow{0%,100%{opacity:.42;transform:scale(.94);}50%{opacity:.9;transform:scale(1.06);}}
+
+/* 马克杯热气 */
+.zxr-steam{position:absolute;left:43.8%;top:30%;width:4%;height:17%;pointer-events:none;}
+.zxr-steam i{position:absolute;bottom:0;left:50%;width:72%;height:46%;border-radius:50%;background:radial-gradient(closest-side,rgba(255,255,255,.9) 0%,rgba(255,255,255,0) 100%);filter:blur(1px);opacity:0;transform:translate(-50%,0) scale(.6);animation:zxrSteam 3.4s ease-in-out infinite;}
+.zxr-steam i:nth-child(2){animation-delay:1.13s;}
+.zxr-steam i:nth-child(3){animation-delay:2.26s;}
+@keyframes zxrSteam{0%{opacity:0;transform:translate(-50%,2px) scale(.5);}25%{opacity:.8;}60%{opacity:.45;}100%{opacity:0;transform:translate(-50%,-26px) scale(1.18);}}
+
+/* 墙面串灯闪烁 */
+.zxr-lights{position:absolute;inset:0;pointer-events:none;}
+.zxr-lights i{position:absolute;width:.95%;aspect-ratio:1;border-radius:50%;background:#FFE9A8;box-shadow:0 0 5px 1.5px rgba(255,210,110,.9);opacity:.55;animation:zxrTwinkle 2.9s ease-in-out infinite;}
+@keyframes zxrTwinkle{0%,100%{opacity:.3;transform:scale(.85);}50%{opacity:1;transform:scale(1.25);}}
+
+/* 睡觉 / 午睡的小 z */
+.zxr-zzz{position:absolute;left:22%;top:29%;width:40px;height:30px;opacity:0;transition:opacity .4s ease;pointer-events:none;}
+.zxr-zzz span{position:absolute;left:0;bottom:0;font:italic 700 10px/1 "Segoe UI","PingFang SC",sans-serif;color:#5E7DA8;opacity:0;animation:zxrZ 2.6s ease-in-out infinite;}
+.zxr-zzz span:nth-child(2){animation-delay:.85s;}
+.zxr-zzz span:nth-child(3){animation-delay:1.7s;}
+@keyframes zxrZ{0%{opacity:0;transform:translate(0,6px) scale(.7);}30%{opacity:.95;}100%{opacity:0;transform:translate(13px,-13px) scale(1.15);}}
+.zxr[data-act="bedsleep"] .zxr-zzz{opacity:1;left:21%;top:29%;}
+.zxr[data-act="nap"] .zxr-zzz{opacity:1;left:54.5%;top:31%;}
+.zxr[data-act="bedsleep"] .zxr-glow,.zxr[data-act="bedsleep"] .zxr-steam,.zxr[data-act="bedsleep"] .zxr-sun{display:none;}
+
+/* 气泡短句 */
+.zxr-bubble{position:absolute;left:57%;top:31%;transform:translate(-50%,-100%) translateY(5px) scale(.94);transform-origin:50% 100%;background:#FFFFFF;border:1px solid #E4EDF6;border-radius:10px;padding:3px 8px;font-size:10.5px;line-height:1.45;color:#2B4661;white-space:nowrap;box-shadow:0 4px 12px rgba(30,64,105,.13);opacity:0;transition:opacity .22s ease,transform .22s ease;pointer-events:none;z-index:5;}
+.zxr-bubble.on{opacity:1;transform:translate(-50%,-100%) translateY(0) scale(1);}
+.zxr-bubble::after{content:"";position:absolute;left:50%;bottom:-5px;width:8px;height:8px;margin-left:-4px;background:#FFFFFF;border-right:1px solid #E4EDF6;border-bottom:1px solid #E4EDF6;transform:rotate(45deg);border-radius:0 0 2px 0;}
+
+/* 底部状态小牌 */
+.zxr-status{position:absolute;left:50%;bottom:1.4%;transform:translateX(-50%);display:inline-flex;align-items:center;gap:4px;padding:1px 8px;border-radius:999px;background:rgba(255,255,255,.86);border:1px solid rgba(223,234,245,.95);backdrop-filter:blur(3px);font-size:9.5px;line-height:1.6;color:#63758B;white-space:nowrap;z-index:4;letter-spacing:.2px;}
+.zxr-status i{width:5px;height:5px;border-radius:50%;background:#F5A524;flex:none;}
+.zxr[data-act="focus"] .zxr-status i{background:#22C55E;}
+.zxr[data-act="bedsleep"] .zxr-status i{background:#7C8BA6;}
+.zxr[data-act="out"] .zxr-status i,.zxr[data-act="shower"] .zxr-status i{background:#9BB0C7;}
+
+/* 系统减弱动效时退回静态 */
+.zxr.no-anim *{animation:none !important;transition:none !important;}
+
+@media(max-width:760px){
+  .zhixia-room{margin:8px 0 2px;}
+  .zxr-stage{max-width:480px;}
+  .zxr-bubble{font-size:10px;}
+  .zxr-status{font-size:9px;}
+}
+
+/* ===== 手机端 WorkSpace：今日待办里的常显添加框 + 知夏房间 ===== */
+.today-todo-card .todo-addbar.todo-addbar-always{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:9px;padding:9px;border:1px solid #E3EDF5;border-radius:12px;background:#F8FBFF;flex:none;}
+.today-todo-card .todo-addbar.todo-addbar-always .inp,.today-todo-card .todo-addbar.todo-addbar-always .sel{height:38px;border-radius:10px;font-size:14px;background-color:#FFFFFF;border-color:#DCE8F1;}
+.today-todo-card .todo-addbar.todo-addbar-always .inp#addTaskTitle{flex:1 1 100%;width:100%;height:40px;font-size:16px;}
+.today-todo-card .todo-addbar.todo-addbar-always .inp#addTaskTitle:focus,.today-todo-card .todo-addbar.todo-addbar-always .sel:focus{border-color:#7DD3FC;box-shadow:0 0 0 3px rgba(14,165,233,.10);outline:none;}
+.today-todo-card .todo-addbar.todo-addbar-always .sel{flex:1 1 96px;width:auto;min-width:0;}
+.today-todo-card .todo-addbar.todo-addbar-always .inp[type="date"]{flex:1 1 118px;width:auto;min-width:0;padding-right:6px;font-size:14px;}
+.today-todo-card .todo-addbar.todo-addbar-always .btn-primary.sm{height:38px;padding:0 14px;border-radius:10px;flex:0 0 auto;font-size:13px;}
+.today-todo-card .zhixia-room{width:100%;}

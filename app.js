@@ -1400,14 +1400,14 @@
         ${todaySchedRows ? `<div class="today-sched-list">${todaySchedRows}</div>` : `<div class="today-sched-empty"><span>今天还没有行程</span><button class="link-btn" data-action="go-calendar-today">去日历添加${ic('chevron-right')}</button></div>`}
       </section>`;
 
-    const addBar = S.todoAddOpen ? `<div class="todo-addbar">
+    const addBar = `<div class="todo-addbar todo-addbar-always">
         <input class="inp sm" id="addTaskTitle" placeholder="要做什么？回车添加" autocomplete="off">
         <select class="sel sm" id="addTaskProject"><option value="">无项目</option>${activeProjects().map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select>
         <input class="inp sm" id="addTaskDue" type="date" value="${todayISO()}">
         <button class="btn-primary sm" data-action="add-task">添加</button>
-      </div>` : '';
+      </div>`;
 
-    const todoEmpty = listTasks.length === 0 && !S.todoAddOpen
+    const todoEmpty = listTasks.length === 0
       ? `<div class="empty">${ic('today')}<b>今天还没有待办</b><span>写下最重要的一件，其他卡片会跟着它转</span><button class="btn-outline sm" data-action="toggle-add-task">${ic('plus')}添加待办</button></div>`
       : '';
 
@@ -1459,7 +1459,6 @@
         <div class="wb-card todo-card today-todo-card">
           <div class="card-head">
             <h3>今日待办</h3>
-            <button class="link-btn" data-action="toggle-add-task">${S.todoAddOpen ? '取消添加' : '＋ 添加待办'}</button>
           </div>
           <div class="todo-sub">
             <span>已完成 ${doneToday.length} / ${totalToday} · 今天还剩 ${open.length} 件</span>
@@ -1468,6 +1467,7 @@
           ${todoEmpty}
           ${todoRows ? `<div class="todo-list">${todoRows}</div>` : ''}
           ${addBar}
+          <div class="zhixia-room" id="zhixiaRoom" aria-hidden="true"></div>
         </div>
 
         ${todayScheduleCard}
@@ -1534,6 +1534,7 @@
         </div>
       </section>`;
     refreshTimerUI();
+    if (window.ZhixiaRoom) window.ZhixiaRoom.mount(document.getElementById('zhixiaRoom'));
   }
 
   /* ===================== 目标 ===================== */
@@ -1956,6 +1957,7 @@
     S.todoAddOpen = false;
     scheduleSave();
     renderToday();
+    const nextEl = $('#addTaskTitle'); if (nextEl) nextEl.focus({ preventScroll: true });
     toast('已加入今日待办', 'ok');
   }
   function toggleTaskPriority(id) {
@@ -5197,7 +5199,7 @@
   async function handleAction(action, el) {
     const id = el.dataset.id || '';
     switch (action) {
-      case 'toggle-add-task': S.todoAddOpen = !S.todoAddOpen; if (S.view === 'today') renderToday(); setTimeout(() => { if (S.todoAddOpen) { const t = $('#addTaskTitle'); if (t) t.focus(); } }, 0); break;
+      case 'toggle-add-task': { const t = $('#addTaskTitle'); if (t) { t.scrollIntoView({ block: 'center', behavior: 'smooth' }); t.focus({ preventScroll: true }); } break; }
       case 'add-task': addTaskFromToday(); break;
       case 'home-goal-level': if (GOAL_LEVEL_MAP[el.dataset.level]) { S.homeGoalLevel = el.dataset.level; renderToday(); } break;
       case 'nav-goals': if (GOAL_LEVEL_MAP[el.dataset.level]) { S.goalLevel = el.dataset.level; S.goalPeriods[S.goalLevel] = ''; } go('goals'); break;

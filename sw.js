@@ -1,14 +1,16 @@
 /* WorkSpace · 手机端 Service Worker
  * 只缓存页面外壳，保证离线也能打开；业务数据由 gh-adapter.js 存在 IndexedDB。
  */
-const CACHE = 'workspace-mobile-v1.5.1';
+const CACHE = 'workspace-mobile-v1.5.2';
 const SHELL = [
   './',
   './index.html',
-  './styles.css?v=1.5.1',
+  './styles.css?v=1.5.2',
   './standalone.css',
-  './app.js?v=1.5.1',
-  './gh-adapter.js?v=1.5.1',
+  './zhixia_room.css?v=1',
+  './app.js?v=1.5.2',
+  './gh-adapter.js?v=1.5.2',
+  './zhixia_room.js?v=1',
   './manifest.webmanifest',
   './icons/icon-180.png',
   './icons/icon-192.png',
@@ -16,7 +18,14 @@ const SHELL = [
   './assets/diary/bear.png',
   './assets/diary/desk.jpg',
   './assets/breathe/nook.jpg',
-  './assets/breathe/nook_wide.jpg'
+  './assets/breathe/nook_wide.jpg',
+  './assets/zhixia/states/work.webp',
+  './assets/zhixia/states/empty.webp',
+  './assets/zhixia/states/nap.webp',
+  './assets/zhixia/states/bedphone.webp',
+  './assets/zhixia/states/bedsleep.webp',
+  './assets/zhixia/states/stretch.webp',
+  './assets/zhixia/states/cat.webp'
 ];
 
 self.addEventListener('install', (event) => {
